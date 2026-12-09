@@ -21,7 +21,7 @@ The client holds a serializable snapshot and applies changes to it locally. That
 | Data | Prisma ORM with the SQL Server driver (`@prisma/adapter-mssql`), pointed at the existing Azure SQL database. |
 | Maps | Azure Maps Route Directions `2025-01-01` (`POST /route/directions`). `dbo.RallyDirectionsCache` stays. Results are stored on the snapshot. |
 | Domain logic | Plain TypeScript functions over the snapshot and a clock, with Vitest tests. Domain logic does not live in a React component and does not call Azure Maps. |
-| Host | The existing Azure App Service `ibr-rally`, Linux, Node 22. Next.js `output: "standalone"`. |
+| Host | The existing Azure App Service `ibr-rally`, Linux, Node 26. Next.js `output: "standalone"`. |
 | Deploy | The existing GitHub Actions workflow on push to `main`, rebuilt to publish the standalone bundle. |
 
 One Node process serves the UI and the writes. There is no separate API project and no second framework. This migration does not add a service worker or an on-device routing engine.
