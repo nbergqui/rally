@@ -1,0 +1,247 @@
+import { describe, expect, it } from "vitest";
+import {
+  cushionLabel,
+  eta,
+  formatHopTime,
+  glance,
+  legWindow,
+  remainingMinutes,
+  stopRoute,
+  totalMinutes,
+} from "./cushion";
+import { ACTIVE_LEG, type Bonus, type Hop, type Snapshot } from "./snapshot";
+
+function bonus(overrides: Partial<Bonus> = {}): Bonus {
+  return {
+    BonusID: 1,
+    BonusCode: "A",
+    BonusName: "Alpha",
+    Points: 100,
+    Latitude: 41.1,
+    Longitude: -91.1,
+    AvailableHours: null,
+    Description: null,
+    Leg: ACTIVE_LEG,
+    Ordinal: 1,
+    Include: true,
+    Visited: false,
+    LayoverMinutes: 0,
+    ...overrides,
+  };
+}
+
+function hop(
+  fromBonusCode: string,
+  toBonusCode: string,
+  travelTimeMinutes: number,
+  distanceMiles: number,
+): Hop {
+  return { fromBonusCode, toBonusCode, travelTimeMinutes, distanceMiles };
+}
+
+function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  return {
+    bonuses: [],
+    legs: [
+      {
+        LegId: 1,
+        Leg: 1,
+        StartTime: "2026-01-01T00:00:00.000Z",
+        CheckpointTime: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        LegId: 2,
+        Leg: 2,
+        StartTime: "2026-01-02T00:00:00.000Z",
+        CheckpointTime: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        LegId: 3,
+        Leg: ACTIVE_LEG,
+        StartTime: "2026-12-08T15:00:00.000Z",
+        CheckpointTime: "2026-12-10T15:00:00.000Z",
+      },
+    ],
+    activeLeg: ACTIVE_LEG,
+    hops: [],
+    position: null,
+    remainingHops: [],
+    ...overrides,
+  };
+}
+
+const beforeStart = new Date("2026-12-08T14:00:00.000Z");
+const during = new Date("2026-12-08T16:00:00.000Z");
+const afterCheckpoint = new Date("2026-12-10T16:00:00.000Z");
+
+describe("leg window", () => {
+  const leg = snapshot();
+
+  it("uses the full window when the start is still ahead", () => {
+    expect(legWindow(leg, beforeStart)).toEqual({
+      timeLeft: "48h 0m",
+      referenceTime: "2026-12-08T15:00:00.000Z",
+    });
+  });
+
+  it("counts from now after the start, without padding", () => {
+    expect(legWindow(leg, during)?.timeLeft).toBe("47h 0m");
+  });
+
+  it("clamps to zero after the checkpoint", () => {
+    expect(legWindow(leg, afterCheckpoint)?.timeLeft).toBe("0h 0m");
+  });
+
+  it("reads the leg the way the current header does, by position in the ordered list", () => {
+    const view = glance(leg, during);
+    expect(view?.legNumber).toBe(3);
+    expect(view?.timeLeft).toBe("47h 0m");
+  });
+});
+
+describe("cushion", () => {
+  const ride = snapshot({
+    bonuses: [
+      bonus({ BonusCode: "A", Ordinal: 1, Points: 1000, LayoverMinutes: 30 }),
+      bonus({
+        BonusID: 2,
+        BonusCode: "B",
+        Ordinal: 2,
+        Points: 2000,
+        LayoverMinutes: 10,
+        Latitude: 42,
+        Longitude: -90,
+      }),
+    ],
+    position: { latitude: 40, longitude: -91 },
+    remainingHops: [hop("CURRENT_LOCATION", "A", 60, 40.2), hop("A", "B", 90.4, 80.4)],
+    hops: [hop("A", "B", 90.4, 80.4)],
+  });
+
+  it("adds a layover at every unvisited stop, including the last", () => {
+    expect(remainingMinutes(ride)).toBe(Math.round(60 + 90.4 + 30 + 10));
+  });
+
+  it("pads the cushion and stays green at zero or better", () => {
+    const label = cushionLabel(ride, during);
+    const timeLeft = 47 * 60;
+    const remaining = remainingMinutes(ride);
+    const diff = timeLeft - remaining;
+    const hours = Math.floor(Math.abs(diff) / 60);
+    const minutes = Math.abs(diff) % 60;
+    expect(label).toEqual({
+      label: `+${hours.toString().padStart(2, "0")}h ${minutes.toString().padStart(2, "0")}m`,
+      ahead: true,
+    });
+  });
+
+  it("turns red when the ride no longer fits", () => {
+    const late = snapshot({
+      ...ride,
+      remainingHops: [hop("CURRENT_LOCATION", "A", 47 * 60 + 5, 10)],
+      bonuses: [bonus({ LayoverMinutes: 0, Points: 100 })],
+    });
+    expect(cushionLabel(late, during)).toEqual({
+      label: "-00h 05m",
+      ahead: false,
+    });
+  });
+
+  it("drops drive time from the remaining line when there is no GPS hop", () => {
+    const noGps = snapshot({
+      bonuses: [bonus({ LayoverMinutes: 15, Points: 400 })],
+      hops: [hop("START", "A", 100, 50)],
+      position: null,
+      remainingHops: [],
+    });
+    const view = glance(noGps, during);
+    expect(view?.remainingTime).toBe("0h 15m");
+    expect(view?.remainingMiles).toBe(0);
+    expect(view?.totalTime).toBe("1h 55m");
+    expect(view?.totalMiles).toBe(50);
+    expect(view?.remainingPoints).toBe(400);
+    expect(view?.totalPoints).toBe(400);
+  });
+
+  it("leaves visited stops out of remaining points and in the total", () => {
+    const visited = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Points: 100, Visited: true, LayoverMinutes: 5 }),
+        bonus({ BonusID: 2, BonusCode: "B", Points: 250, Ordinal: 2 }),
+      ],
+      hops: [hop("A", "B", 10, 3)],
+    });
+    const view = glance(visited, during);
+    expect(view?.remainingPoints).toBe(250);
+    expect(view?.totalPoints).toBe(350);
+    expect(view?.nextStop?.BonusCode).toBe("B");
+  });
+});
+
+describe("stop detail", () => {
+  const ride = snapshot({
+    bonuses: [
+      bonus({
+        BonusCode: "A",
+        Ordinal: 1,
+        Visited: true,
+        LayoverMinutes: 5,
+      }),
+      bonus({
+        BonusID: 2,
+        BonusCode: "B",
+        Ordinal: 2,
+        LayoverMinutes: 15,
+        Latitude: 42,
+        Longitude: -90,
+      }),
+      bonus({
+        BonusID: 3,
+        BonusCode: "C",
+        Ordinal: 3,
+        LayoverMinutes: 20,
+        Latitude: 43,
+        Longitude: -89,
+      }),
+    ],
+    position: { latitude: 40, longitude: -91 },
+    hops: [hop("A", "B", 10, 10.2), hop("B", "C", 20, 20.4)],
+    remainingHops: [
+      hop("CURRENT_LOCATION", "B", 5, 5.4),
+      hop("B", "C", 25, 25.6),
+    ],
+  });
+
+  it("uses the GPS hop for the first unvisited stop and the planned hop after that", () => {
+    expect(stopRoute(ride, "B")).toEqual({
+      distanceMiles: 5,
+      travelTimeMinutes: 5,
+      runningDistanceMiles: 5,
+      runningTravelTimeMinutes: 5,
+    });
+    expect(stopRoute(ride, "C")).toEqual({
+      distanceMiles: 20,
+      travelTimeMinutes: 20,
+      runningDistanceMiles: 26,
+      runningTravelTimeMinutes: 40,
+    });
+  });
+
+  it("uses the planned chain for every hop when GPS is missing", () => {
+    const parked = { ...ride, position: null, remainingHops: [] };
+    expect(stopRoute(parked, "B")?.travelTimeMinutes).toBe(10);
+    expect(stopRoute(parked, "C")).toMatchObject({
+      travelTimeMinutes: 20,
+      runningTravelTimeMinutes: 45,
+    });
+  });
+
+  it("projects the ETA from the leg start before the leg opens", () => {
+    const arrival = eta(ride, "B", new Date("2026-12-08T14:00:00.000Z"));
+    expect(arrival?.toISOString()).toBe("2026-12-08T15:05:00.000Z");
+  });
+
+  it("pads hop times", () => {
+    expect(formatHopTime(5)).toBe("00h 05m");
+  });
+});

@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "sqlserver"
+}
+
+/// Introspected from Azure SQL. Budget and EF history tables in that database are not used here.
+
+model RallyBonuses {
+  BonusID        Int     @id(map: "PK__tmp_ms_x__8E554708EC79DF36") @default(autoincrement())
+  BonusCode      String  @db.VarChar(5)
+  BonusName      String  @db.VarChar(100)
+  Points         Int
+  Latitude       Decimal @db.Decimal(9, 4)
+  Longitude      Decimal @db.Decimal(9, 4)
+  AvailableHours String? @db.VarChar(50)
+  Description    String? @db.Text
+  Leg            Int
+  Ordinal        Int
+  Include        Boolean @default(false, map: "DF__tmp_ms_xx__Inclu__7D0E9093")
+  Visited        Boolean @default(false, map: "DF__tmp_ms_xx__Visit__7E02B4CC")
+  LayoverMinutes Int     @default(10, map: "DF__tmp_ms_xx__Layov__7EF6D905")
+}
+
+model RallyDirectionsCache {
+  StartLatitude  Decimal  @db.Decimal(9, 6)
+  StartLongitude Decimal  @db.Decimal(9, 6)
+  EndLatitude    Decimal  @db.Decimal(9, 6)
+  EndLongitude   Decimal  @db.Decimal(9, 6)
+  ResponseJson   String   @db.NVarChar(Max)
+  CreatedAt      DateTime @default(dbgenerated("getutcdate()"), map: "DF__RallyDire__Creat__756D6ECB")
+
+  @@id([StartLatitude, StartLongitude, EndLatitude, EndLongitude], map: "PK_RallyDirectionsCache")
+  @@index([StartLatitude, StartLongitude, EndLatitude, EndLongitude], map: "IX_RallyDirectionsCache_Coordinates")
+}
+
+model RallyLeg {
+  LegId          Int       @id(map: "PK_BonusLeg") @default(autoincrement())
+  Leg            Int
+  CheckpointTime DateTime? @db.DateTime
+  StartTime      DateTime? @db.DateTime
+}

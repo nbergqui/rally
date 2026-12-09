@@ -1,6 +1,5 @@
 name: Deploy to Azure Web App
 
-# Trigger the workflow on push to the main branch
 on:
   push:
     branches:
@@ -11,44 +10,33 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Checkout the repository code
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # Set up Node.js 22.x
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22.x"
+          cache: npm
 
-      # Build Angular app
-      - name: Build Angular App
+      - name: Install and build
+        run: npm ci
+
+      - name: Build Next.js standalone bundle
+        run: npm run build
+
+      - name: Assemble standalone bundle
         run: |
-          cd client
-          npm install
-          npm run build -- --configuration production
+          cp -r .next/static .next/standalone/.next/static
+          if [ -d public ]; then cp -r public .next/standalone/public; fi
+          # Azure sets HOSTNAME to the container name. Listen on every interface instead.
+          sed -i "s/const hostname = process.env.HOSTNAME || '0.0.0.0'/const hostname = '0.0.0.0'/" .next/standalone/server.js
+          cd .next/standalone
+          zip -r ../../app.zip .
 
-      # Prepare Express server and dependencies
-      - name: Prepare Express Server
-        run: |
-          mkdir -p dist/server
-          cp -r server/* dist/server/
-          cp package.json dist/
-          cp package-lock.json dist/
-      #    cd dist
-      #    npm install --production
-
-      # Archive the build output
-      - name: Archive Build Output
-        run: |
-          cd dist
-          zip -r ../app.zip .
-        working-directory: ./
-
-      # Deploy to Azure Web App
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
-          app-name: "ibr-rally"
-          package: "app.zip"
+          app-name: ibr-rally
+          package: app.zip
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
