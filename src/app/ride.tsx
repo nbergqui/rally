@@ -1,0 +1,530 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  fetchHops,
+  persistInclude,
+  persistLayover,
+  persistOrdinals,
+  persistVisited,
+} from "../lib/actions";
+import {
+  eta,
+  formatHopTime,
+  glance,
+  stopRoute,
+  type Glance,
+} from "../lib/cushion";
+import {
+  availableOnLeg,
+  canMoveDown,
+  canMoveUp,
+  includedOnLeg,
+  mapsSearchUrl,
+  moveBonus,
+  plannedHopRequests,
+  remainingHopRequests,
+  setInclude,
+  setLayover,
+  setPlannedHops,
+  setPosition,
+  setRemainingHops,
+  setVisited,
+  wazeUrl,
+  type Bonus,
+  type Snapshot,
+} from "../lib/snapshot";
+
+const checklist = [
+  {
+    title: "Bonus",
+    items: [
+      "Check Rally Book",
+      "Picture: Angle, Distance",
+      "Submit Bonus (Audio, Lat, Lon)",
+      "Pack Flag!",
+    ],
+  },
+  {
+    title: "Meal",
+    items: [
+      "Start Clock",
+      "Picture: Flag, Food, Menu",
+      "End Clock",
+      "Submit Bonus (Time, Lat, Lon)",
+      "Pack Flag!",
+    ],
+  },
+  {
+    title: "Rest",
+    items: [
+      "Start Clock",
+      "Aux Power Off",
+      "Bubbler Off",
+      "Bubbler On",
+      "Aux Power On",
+      "Picture: Rider's Choice",
+      "End Clock",
+      "Submit Bonus (Time, Lat, Lon)",
+    ],
+  },
+  { title: "Gas", items: ["Reset Odometer"] },
+  {
+    title: "All",
+    items: ["Trash", "Snack", "Yeti", "Gear Change", "Helmet Charger"],
+  },
+];
+
+export function Ride({ initial }: { initial: Snapshot }) {
+  const [snapshot, setSnapshot] = useState(initial);
+  const [now, setNow] = useState(() => new Date());
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [figuresReady, setFiguresReady] = useState(false);
+  const [openAvailable, setOpenAvailable] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, boolean>>({});
+  const revision = useRef(0);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+
+  function publish(next: Snapshot) {
+    snapshotRef.current = next;
+    setSnapshot(next);
+  }
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const revAtStart = revision.current;
+
+    const positionPromise = new Promise<{
+      latitude: number;
+      longitude: number;
+    } | null>((resolve) => {
+      if (!navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) =>
+          resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 10000 },
+      );
+    });
+
+    (async () => {
+      try {
+        const here = await positionPromise;
+        if (cancelled) return;
+        const positioned = setPosition(snapshotRef.current, here);
+        publish(positioned);
+        if (revision.current !== revAtStart) {
+          const rev = revision.current;
+          const remaining = here
+            ? await fetchHops(remainingHopRequests(positioned))
+            : [];
+          if (cancelled || revision.current !== rev) return;
+          publish(setRemainingHops(snapshotRef.current, remaining));
+          setFiguresReady(true);
+          return;
+        }
+        const [planned, remaining] = await Promise.all([
+          fetchHops(plannedHopRequests(positioned)),
+          here ? fetchHops(remainingHopRequests(positioned)) : Promise.resolve([]),
+        ]);
+        if (cancelled || revision.current !== revAtStart) return;
+        publish(
+          setRemainingHops(
+            setPlannedHops(snapshotRef.current, planned),
+            remaining,
+          ),
+        );
+        setFiguresReady(true);
+      } catch {
+        if (!cancelled) setSaveError("Drive times did not load");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initial]);
+
+  async function refreshHops(next: Snapshot, rev: number, mode: "all" | "remaining") {
+    const planned =
+      mode === "all" ? await fetchHops(plannedHopRequests(next)) : null;
+    const remaining = next.position
+      ? await fetchHops(remainingHopRequests(next))
+      : [];
+    if (revision.current !== rev) return;
+    let updated = snapshotRef.current;
+    if (planned) updated = setPlannedHops(updated, planned);
+    updated = setRemainingHops(updated, remaining);
+    publish(updated);
+    setFiguresReady(true);
+  }
+
+  async function onInclude(bonus: Bonus, include: boolean) {
+    const rev = ++revision.current;
+    const next = setInclude(snapshotRef.current, bonus.BonusCode, include);
+    publish(next);
+    try {
+      await persistInclude(bonus.BonusCode, include);
+    } catch {
+      setSaveError("Not saved");
+      return;
+    }
+    try {
+      await refreshHops(next, rev, "all");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
+  async function onVisited(bonus: Bonus, visited: boolean) {
+    const rev = ++revision.current;
+    const next = setVisited(snapshotRef.current, bonus.BonusCode, visited);
+    publish(next);
+    try {
+      await persistVisited(bonus.BonusCode, visited);
+    } catch {
+      setSaveError("Not saved");
+      return;
+    }
+    try {
+      await refreshHops(next, rev, "remaining");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
+  async function onLayover(bonus: Bonus, layoverMinutes: number) {
+    const next = setLayover(snapshotRef.current, bonus.BonusCode, layoverMinutes);
+    publish(next);
+    try {
+      await persistLayover(bonus.BonusCode, next.bonuses.find((item) => item.BonusCode === bonus.BonusCode)?.LayoverMinutes ?? 0);
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
+    }
+  }
+
+  async function onMove(bonus: Bonus, direction: "up" | "down") {
+    const previous = snapshotRef.current;
+    const next = moveBonus(previous, bonus.BonusCode, direction);
+    if (next === previous) return;
+    const rev = ++revision.current;
+    publish(next);
+    const updates = includedOnLeg(next)
+      .filter((item) => {
+        const before = previous.bonuses.find(
+          (bonusBefore) => bonusBefore.BonusCode === item.BonusCode,
+        );
+        return before != null && before.Ordinal !== item.Ordinal;
+      })
+      .map((item) => ({ BonusCode: item.BonusCode, Ordinal: item.Ordinal }));
+    try {
+      await persistOrdinals(updates);
+    } catch {
+      setSaveError("Not saved");
+      return;
+    }
+    try {
+      await refreshHops(next, rev, "all");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
+  const view = glance(snapshot, now);
+  const included = includedOnLeg(snapshot);
+  const available = availableOnLeg(snapshot);
+
+  return (
+    <main className="mx-auto max-w-3xl px-3 py-4">
+      {saveError ? (
+        <p className="mb-3 text-lg text-red-600">{saveError}</p>
+      ) : null}
+      <Glance view={view} ready={figuresReady} />
+      <NextStop snapshot={snapshot} now={now} />
+
+      <h2 className="mt-8 text-xl font-semibold">Included: {included.length}</h2>
+      {included.length === 0 ? (
+        <p className="mt-2">No included bonuses available.</p>
+      ) : (
+        included.map((bonus) => (
+          <IncludedStop
+            key={bonus.BonusCode}
+            bonus={bonus}
+            snapshot={snapshot}
+            now={now}
+            onInclude={onInclude}
+            onVisited={onVisited}
+            onLayover={onLayover}
+            onMove={onMove}
+          />
+        ))
+      )}
+
+      <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
+      {available.length === 0 ? (
+        <p className="mt-2">No not included bonuses available.</p>
+      ) : (
+        available.map((bonus) => (
+          <details
+            key={bonus.BonusCode}
+            className="border-b border-neutral-300 py-2"
+            open={openAvailable === bonus.BonusCode}
+            onToggle={(event) => {
+              const open = event.currentTarget.open;
+              setOpenAvailable(open ? bonus.BonusCode : null);
+            }}
+          >
+            <summary className="cursor-pointer py-2 text-lg">
+              {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
+            </summary>
+            <StopLinks bonus={bonus} />
+            <label className="mt-4 flex min-h-11 items-center gap-3 text-lg">
+              <input
+                type="checkbox"
+                checked={bonus.Include}
+                onChange={(event) => onInclude(bonus, event.target.checked)}
+              />
+              Include
+            </label>
+          </details>
+        ))
+      )}
+
+      <section className="mt-10">
+        <button
+          type="button"
+          className="min-h-11 rounded bg-neutral-800 px-4 text-white"
+          onClick={() => setChecks({})}
+        >
+          Clear Checklist
+        </button>
+        {checklist.map((group) => (
+          <div key={group.title} className="mt-4">
+            <h3 className="text-lg font-semibold">{group.title}</h3>
+            <ul>
+              {group.items.map((item, index) => {
+                const id = `${group.title}-${index}`;
+                const showRule = group.title === "Rest" && item === "Bubbler On";
+                return (
+                  <li key={id}>
+                    {showRule ? <hr className="my-2" /> : null}
+                    <label className="flex min-h-11 items-center gap-3 py-1 text-lg">
+                      <input
+                        type="checkbox"
+                        checked={checks[id] ?? false}
+                        onChange={(event) =>
+                          setChecks((current) => ({
+                            ...current,
+                            [id]: event.target.checked,
+                          }))
+                        }
+                      />
+                      {item}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </section>
+    </main>
+  );
+}
+
+function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
+  if (!view) {
+    return <p className="text-2xl">Leg is not available.</p>;
+  }
+  return (
+    <header>
+      <p className="text-4xl font-semibold leading-tight">
+        {view.legNumber} | {view.timeLeft} |{" "}
+        {ready ? (
+          <span className={view.cushionAhead ? "text-green-700" : "text-red-600"}>
+            {view.cushion}
+          </span>
+        ) : (
+          "…"
+        )}
+      </p>
+      <p className="mt-2 text-2xl">
+        {ready
+          ? `R | ${view.remainingMiles}m | ${view.remainingTime} | ${view.remainingPoints}p`
+          : "R | …"}
+      </p>
+      <p className="mt-1 text-2xl">
+        {ready
+          ? `T | ${view.totalMiles}m | ${view.totalTime} | ${view.totalPoints}p`
+          : "T | …"}
+      </p>
+    </header>
+  );
+}
+
+function NextStop({ snapshot, now }: { snapshot: Snapshot; now: Date }) {
+  const stop = glance(snapshot, now)?.nextStop;
+  if (!stop) {
+    return <p className="mt-6 text-2xl">No stops left</p>;
+  }
+  const route = stopRoute(snapshot, stop.BonusCode);
+  const arrival = eta(snapshot, stop.BonusCode, now);
+  return (
+    <section className="mt-6 rounded border border-neutral-300 p-3">
+      <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
+      <p className="text-3xl font-semibold leading-tight">
+        {stop.BonusCode} | {stop.BonusName}
+      </p>
+      <p className="mt-1 text-xl">
+        {stop.Points}p | {stop.LayoverMinutes} min
+        {route
+          ? ` | ${formatHopTime(route.travelTimeMinutes)}, ${route.distanceMiles}m`
+          : ""}
+      </p>
+      {arrival ? (
+        <p className="mt-1 text-xl">ETA {arrival.toLocaleString()}</p>
+      ) : null}
+    </section>
+  );
+}
+
+function IncludedStop({
+  bonus,
+  snapshot,
+  now,
+  onInclude,
+  onVisited,
+  onLayover,
+  onMove,
+}: {
+  bonus: Bonus;
+  snapshot: Snapshot;
+  now: Date;
+  onInclude: (bonus: Bonus, include: boolean) => void;
+  onVisited: (bonus: Bonus, visited: boolean) => void;
+  onLayover: (bonus: Bonus, minutes: number) => void;
+  onMove: (bonus: Bonus, direction: "up" | "down") => void;
+}) {
+  const route = stopRoute(snapshot, bonus.BonusCode);
+  const arrival = eta(snapshot, bonus.BonusCode, now);
+  const layoverNeedsAttention =
+    bonus.LayoverMinutes !== 0 && bonus.LayoverMinutes !== 10;
+  return (
+    <details className="border-b border-neutral-300 py-1">
+      <summary
+        className={`cursor-pointer py-3 text-lg ${bonus.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+      >
+        {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p |{" "}
+        <span className={layoverNeedsAttention && !bonus.Visited ? "text-red-600" : ""}>
+          {bonus.LayoverMinutes}
+        </span>
+      </summary>
+      <div className="py-3 text-lg">
+        <p>
+          {bonus.Description} | Hours: {bonus.AvailableHours}
+        </p>
+        <StopLinks bonus={bonus} />
+        <label className="mt-4 flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            checked={bonus.Visited}
+            onChange={(event) => onVisited(bonus, event.target.checked)}
+          />
+          Visited
+        </label>
+        {route ? (
+          <p className="mt-4">
+            ETA: {arrival ? arrival.toLocaleString() : ""}
+            <br />
+            From previous: {formatHopTime(route.travelTimeMinutes)}, {route.distanceMiles}m
+            <br />
+            Running total: {formatHopTime(route.runningTravelTimeMinutes)},{" "}
+            {route.runningDistanceMiles}m
+          </p>
+        ) : null}
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2">
+            Layover
+            <input
+              type="number"
+              min={0}
+              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+              value={bonus.LayoverMinutes}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (!Number.isFinite(value)) return;
+                onLayover(bonus, value);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
+            disabled={!canMoveUp(snapshot, bonus.BonusCode)}
+            onClick={() => onMove(bonus, "up")}
+          >
+            Up
+          </button>
+          <button
+            type="button"
+            className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
+            disabled={!canMoveDown(snapshot, bonus.BonusCode)}
+            onClick={() => onMove(bonus, "down")}
+          >
+            Down
+          </button>
+          <label className="flex min-h-11 items-center gap-3">
+            <input
+              type="checkbox"
+              checked={bonus.Include}
+              onChange={(event) => onInclude(bonus, event.target.checked)}
+            />
+            Include
+          </label>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function StopLinks({ bonus }: { bonus: Bonus }) {
+  const maps = mapsSearchUrl(bonus);
+  const waze = wazeUrl(bonus);
+  if (!maps || !waze) return null;
+  return (
+    <div className="mt-4 flex gap-3">
+      <a
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        href={maps}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Maps
+      </a>
+      <a
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        href={waze}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Waze
+      </a>
+    </div>
+  );
+}

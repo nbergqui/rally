@@ -1,17 +1,13 @@
-# Node.js
 node_modules/
-npm-debug.log
+.next/
 dist/
+generated/
+out/
+tsconfig.tsbuildinfo
 
-# Angular-specific
-client/.angular/
-client/dist/
-client/node_modules/
+.env
+*.log
+npm-debug.log
 
-# Editor files
 .vscode/
 .idea/
-*.log
-
-# Config files
-.env
