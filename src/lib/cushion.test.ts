@@ -4,7 +4,10 @@ import {
   eta,
   formatHopTime,
   glance,
+  gpsMissingReasonFromCode,
+  gpsMissingReasonLabel,
   legWindow,
+  plannedRemainingFromUnvisited,
   remainingMinutes,
   stopRoute,
   totalMinutes,
@@ -149,22 +152,6 @@ describe("cushion", () => {
     });
   });
 
-  it("drops drive time from the remaining line when there is no GPS hop", () => {
-    const noGps = snapshot({
-      bonuses: [bonus({ LayoverMinutes: 15, Points: 400 })],
-      hops: [hop("START", "A", 100, 50)],
-      position: null,
-      remainingHops: [],
-    });
-    const view = glance(noGps, during);
-    expect(view?.remainingTime).toBe("0h 15m");
-    expect(view?.remainingMiles).toBe(0);
-    expect(view?.totalTime).toBe("1h 55m");
-    expect(view?.totalMiles).toBe(50);
-    expect(view?.remainingPoints).toBe(400);
-    expect(view?.totalPoints).toBe(400);
-  });
-
   it("leaves visited stops out of remaining points and in the total", () => {
     const visited = snapshot({
       bonuses: [
@@ -245,5 +232,157 @@ describe("stop detail", () => {
 
   it("pads hop times", () => {
     expect(formatHopTime(5)).toBe("00h 05m");
+  });
+});
+
+describe("honest GPS failure", () => {
+  it("maps geolocation error codes to short reasons", () => {
+    expect(gpsMissingReasonFromCode(null)).toBe("unsupported");
+    expect(gpsMissingReasonFromCode(1)).toBe("denied");
+    expect(gpsMissingReasonFromCode(2)).toBe("unavailable");
+    expect(gpsMissingReasonFromCode(3)).toBe("timeout");
+    expect(gpsMissingReasonFromCode(99)).toBe("unknown");
+    expect(gpsMissingReasonLabel("denied")).toBe("permission denied");
+    expect(gpsMissingReasonLabel("timeout")).toBe("timed out");
+  });
+
+  it("keeps remaining and cushion known when GPS is present", () => {
+    const withGps = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 1, Points: 100, LayoverMinutes: 10 }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 2,
+          Points: 200,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      position: { latitude: 40, longitude: -91 },
+      remainingHops: [
+        hop("CURRENT_LOCATION", "A", 60, 40),
+        hop("A", "B", 90, 80),
+      ],
+      hops: [hop("A", "B", 90, 80)],
+    });
+    const view = glance(withGps, during, "denied");
+    expect(view?.gpsOk).toBe(true);
+    if (!view || !view.gpsOk) throw new Error("expected GPS glance");
+    expect(view.remainingMiles).toBe(120);
+    expect(view.remainingTime).toBe("2h 40m");
+    expect(view.cushion).toMatch(/^\+/);
+    expect(view.cushionAhead).toBe(true);
+  });
+
+  it("marks remaining and cushion unknown when GPS is missing and stops remain", () => {
+    const noGps = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 1, Points: 400, LayoverMinutes: 15 }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 2,
+          Points: 100,
+          LayoverMinutes: 10,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      hops: [hop("A", "B", 100, 50)],
+      position: null,
+      remainingHops: [],
+    });
+    const view = glance(noGps, during, "timeout");
+    expect(view).toMatchObject({
+      gpsOk: false,
+      gpsReason: "timeout",
+      gpsReasonLabel: "timed out",
+      remainingPoints: 500,
+      totalMiles: 50,
+      totalTime: "2h 5m",
+      totalPoints: 500,
+    });
+    if (!view || view.gpsOk) throw new Error("expected no-GPS glance");
+    expect("cushion" in view).toBe(false);
+    expect("remainingMiles" in view).toBe(false);
+    expect(view.planFromNext).toEqual({
+      miles: 50,
+      time: "2h 5m",
+    });
+  });
+
+  it("sums only hops between unvisited stops for plan-from-next", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "START",
+          Ordinal: 1,
+          Visited: true,
+          LayoverMinutes: 0,
+          Points: 0,
+        }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "A",
+          Ordinal: 2,
+          LayoverMinutes: 15,
+          Points: 100,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+        bonus({
+          BonusID: 3,
+          BonusCode: "B",
+          Ordinal: 3,
+          LayoverMinutes: 10,
+          Points: 200,
+          Latitude: 43,
+          Longitude: -89,
+        }),
+      ],
+      hops: [
+        hop("START", "A", 30, 20),
+        hop("A", "B", 90.4, 80.4),
+      ],
+      position: null,
+      remainingHops: [],
+    });
+    expect(plannedRemainingFromUnvisited(ride)).toEqual({
+      minutes: Math.round(90.4 + 15 + 10),
+      miles: Math.round(80.4),
+    });
+    const view = glance(ride, during, "denied");
+    expect(view?.gpsOk).toBe(false);
+    if (!view || view.gpsOk) throw new Error("expected no-GPS glance");
+    expect(view.planFromNext).toEqual({
+      miles: 80,
+      time: "1h 55m",
+    });
+    expect(view.gpsReasonLabel).toBe("permission denied");
+  });
+
+  it("treats remaining as known zero when nothing is left, even without GPS", () => {
+    const done = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          Visited: true,
+          Points: 100,
+          LayoverMinutes: 5,
+        }),
+      ],
+      position: null,
+      remainingHops: [],
+      hops: [],
+    });
+    const view = glance(done, during, "unavailable");
+    expect(view?.gpsOk).toBe(true);
+    if (!view || !view.gpsOk) throw new Error("expected known remaining");
+    expect(view.remainingMiles).toBe(0);
+    expect(view.remainingTime).toBe("0h 0m");
+    expect(view.remainingPoints).toBe(0);
+    expect(view.cushionAhead).toBe(true);
   });
 });

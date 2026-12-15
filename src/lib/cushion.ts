@@ -14,13 +14,22 @@ export type StopRoute = {
   runningTravelTimeMinutes: number;
 };
 
-export type Glance = {
+/** Why a GPS fix was not available. Keeps GeolocationPositionError codes out of the UI. */
+export type GpsMissingReason =
+  | "denied"
+  | "timeout"
+  | "unavailable"
+  | "unsupported"
+  | "unknown";
+
+export type PlanFromNext = {
+  miles: number;
+  time: string;
+};
+
+type GlanceShared = {
   legNumber: number;
   timeLeft: string;
-  cushion: string;
-  cushionAhead: boolean;
-  remainingMiles: number;
-  remainingTime: string;
   remainingPoints: number;
   totalMiles: number;
   totalTime: string;
@@ -28,10 +37,66 @@ export type Glance = {
   nextStop: Bonus | null;
 };
 
+/** GPS present (or nothing left to ride): remaining and cushion are known. */
+export type GlanceWithGps = GlanceShared & {
+  gpsOk: true;
+  cushion: string;
+  cushionAhead: boolean;
+  remainingMiles: number;
+  remainingTime: string;
+};
+
+/**
+ * GPS missing while stops remain: primary remaining/cushion are unknown so a
+ * collapsed remaining chain cannot look like a healthy ride. Optional
+ * plan-from-next is drive+layover from the first unvisited stop onward only
+ * (excludes the missing GPS→first hop) and must be labelled in the UI.
+ */
+export type GlanceWithoutGps = GlanceShared & {
+  gpsOk: false;
+  gpsReason: GpsMissingReason;
+  gpsReasonLabel: string;
+  planFromNext: PlanFromNext;
+};
+
+export type Glance = GlanceWithGps | GlanceWithoutGps;
+
 export type LegWindow = {
   timeLeft: string;
   referenceTime: string;
 };
+
+export function gpsMissingReasonLabel(reason: GpsMissingReason): string {
+  switch (reason) {
+    case "denied":
+      return "permission denied";
+    case "timeout":
+      return "timed out";
+    case "unavailable":
+      return "unavailable";
+    case "unsupported":
+      return "not supported";
+    case "unknown":
+      return "unavailable";
+  }
+}
+
+/** Map `GeolocationPositionError.code`, or `null` when the API is absent. */
+export function gpsMissingReasonFromCode(
+  code: number | null,
+): GpsMissingReason {
+  if (code === null) return "unsupported";
+  switch (code) {
+    case 1:
+      return "denied";
+    case 2:
+      return "unavailable";
+    case 3:
+      return "timeout";
+    default:
+      return "unknown";
+  }
+}
 
 /** Hours and minutes are not zero-padded. Seconds are truncated. */
 export function legWindow(snapshot: Snapshot, now: Date): LegWindow | null {
@@ -113,13 +178,7 @@ export function totalPoints(snapshot: Snapshot): number {
   return includedOnLeg(snapshot).reduce((sum, bonus) => sum + bonus.Points, 0);
 }
 
-export function cushionLabel(
-  snapshot: Snapshot,
-  now: Date,
-): { label: string; ahead: boolean } | null {
-  const window = legWindow(snapshot, now);
-  if (!window) return null;
-  const diffMinutes = parseClock(window.timeLeft) - remainingMinutes(snapshot);
+function formatCushion(diffMinutes: number): { label: string; ahead: boolean } {
   const absDiffMinutes = Math.abs(diffMinutes);
   const diffHours = Math.floor(absDiffMinutes / 60);
   const diffMins = absDiffMinutes % 60;
@@ -132,31 +191,115 @@ export function cushionLabel(
   };
 }
 
+export function cushionLabel(
+  snapshot: Snapshot,
+  now: Date,
+): { label: string; ahead: boolean } | null {
+  const window = legWindow(snapshot, now);
+  if (!window) return null;
+  return formatCushion(
+    parseClock(window.timeLeft) - remainingMinutes(snapshot),
+  );
+}
+
+/**
+ * Planned hops between consecutive unvisited stops, plus layover on every
+ * unvisited stop. Does not include a GPS→first hop, so this is a floor on
+ * remaining drive when the fix is missing—not a full remaining estimate.
+ */
+export function plannedRemainingFromUnvisited(snapshot: Snapshot): {
+  minutes: number;
+  miles: number;
+} {
+  const unvisited = unvisitedIncluded(snapshot);
+  let travel = 0;
+  let miles = 0;
+  for (let i = 0; i < unvisited.length - 1; i++) {
+    const hop = hopBetween(
+      snapshot.hops,
+      unvisited[i].BonusCode,
+      unvisited[i + 1].BonusCode,
+    );
+    if (hop) {
+      travel += hop.travelTimeMinutes;
+      miles += hop.distanceMiles;
+    }
+  }
+  const layover = unvisited.reduce(
+    (sum, bonus) => sum + bonus.LayoverMinutes,
+    0,
+  );
+  return {
+    minutes: Math.round(travel + layover),
+    miles: Math.round(miles),
+  };
+}
+
 export function nextStop(snapshot: Snapshot): Bonus | null {
   return unvisitedIncluded(snapshot)[0] ?? null;
 }
 
-export function glance(snapshot: Snapshot, now: Date): Glance | null {
+export function glance(
+  snapshot: Snapshot,
+  now: Date,
+  gpsMissingReason: GpsMissingReason = "unknown",
+): Glance | null {
   const window = legWindow(snapshot, now);
-  const cushion = cushionLabel(snapshot, now);
-  if (!window || !cushion) return null;
-  return {
+  if (!window) return null;
+
+  const shared: GlanceShared = {
     legNumber: snapshot.activeLeg,
     timeLeft: window.timeLeft,
-    cushion: cushion.label,
-    cushionAhead: cushion.ahead,
-    remainingMiles: remainingDistance(snapshot),
-    remainingTime: formatHoursMinutes(remainingMinutes(snapshot)),
     remainingPoints: remainingPoints(snapshot),
     totalMiles: totalDistance(snapshot),
     totalTime: formatHoursMinutes(totalMinutes(snapshot)),
     totalPoints: totalPoints(snapshot),
     nextStop: nextStop(snapshot),
   };
+
+  const unvisited = unvisitedIncluded(snapshot);
+  const gpsMissing = snapshot.position == null && unvisited.length > 0;
+
+  if (gpsMissing) {
+    const planned = plannedRemainingFromUnvisited(snapshot);
+    return {
+      ...shared,
+      gpsOk: false,
+      gpsReason: gpsMissingReason,
+      gpsReasonLabel: gpsMissingReasonLabel(gpsMissingReason),
+      planFromNext: {
+        miles: planned.miles,
+        time: formatHoursMinutes(planned.minutes),
+      },
+    };
+  }
+
+  const cushion = formatCushion(
+    parseClock(window.timeLeft) - remainingMinutes(snapshot),
+  );
+  return {
+    ...shared,
+    gpsOk: true,
+    cushion: cushion.label,
+    cushionAhead: cushion.ahead,
+    remainingMiles: remainingDistance(snapshot),
+    remainingTime: formatHoursMinutes(remainingMinutes(snapshot)),
+  };
 }
 
 function hopTo(hops: Hop[], bonusCode: string): Hop | undefined {
   return hops.find((hop) => hop.toBonusCode === bonusCode);
+}
+
+function hopBetween(
+  hops: Hop[],
+  fromBonusCode: string,
+  toBonusCode: string,
+): Hop | undefined {
+  return hops.find(
+    (hop) =>
+      hop.fromBonusCode === fromBonusCode && hop.toBonusCode === toBonusCode,
+  );
 }
 
 /**
