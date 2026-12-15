@@ -7,10 +7,10 @@ import {
   unvisitedIncluded,
 } from "./snapshot";
 import {
+  bonusKey,
   coordsForRouteItem,
   dwellMinutesOnAllStops,
   dwellMinutesOnUnvisitedStops,
-  nextRouteItem,
   routeItemsOnLeg,
   unvisitedRouteItems,
   type RouteItem,
@@ -263,9 +263,19 @@ export function plannedRemainingFromUnvisited(snapshot: Snapshot): {
   };
 }
 
-/** @deprecated Prefer nextRouteItem — kept name for glance wiring. */
+/**
+ * Next stop for the glance box: first unvisited *bonus* only.
+ * Gas / meal / rest never appear here (they stay in the Included list).
+ */
 export function nextStop(snapshot: Snapshot): RouteItem | null {
-  return nextRouteItem(snapshot);
+  const bonus = unvisitedIncluded(snapshot)[0];
+  if (!bonus) return null;
+  return {
+    kind: "bonus",
+    key: bonusKey(bonus.BonusCode),
+    ordinal: bonus.Ordinal,
+    bonus,
+  };
 }
 
 export function glance(

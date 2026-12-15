@@ -170,6 +170,42 @@ describe("cushion", () => {
     }
   });
 
+  it("keeps Next as the next bonus even when an ops stop is earlier in the list", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 10, Points: 100, LayoverMinutes: 0 }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 30,
+          Points: 200,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 5,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      position: { latitude: 40, longitude: -91 },
+      remainingHops: [hop("CURRENT_LOCATION", "A", 60, 40)],
+      hops: [hop("A", "B", 90, 80)],
+    });
+    const view = glance(ride, during);
+    expect(view?.nextStop?.kind).toBe("bonus");
+    if (view?.nextStop?.kind === "bonus") {
+      expect(view.nextStop.bonus.BonusCode).toBe("A");
+    }
+  });
+
   it("adds unvisited ops-stop dwell into remaining and drops it when visited", () => {
     const withStop = snapshot({
       bonuses: [

@@ -737,29 +737,12 @@ function NextStop({
   liveGps: boolean;
 }) {
   const item = glance(snapshot, now, { gpsMissingReason, liveGps })?.nextStop;
-  if (!item) {
+  if (!item || item.kind !== "bonus") {
     return <p className="mt-6 text-2xl">No stops left</p>;
   }
-  const route = routeItemDetail(snapshot, item.key);
-  const arrival = etaForRouteItem(snapshot, item.key, now);
-  const zone = etaZoneCoords(snapshot, item.key);
-  if (item.kind === "stop") {
-    const stop = item.stop;
-    return (
-      <section className="mt-6 rounded border border-neutral-300 p-3">
-        <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
-        <p className="text-3xl font-semibold leading-tight">
-          {stopTypeLabel(stop.StopType)} | {stop.DwellMinutes} min
-        </p>
-        {arrival ? (
-          <p className="mt-1 text-xl">
-            ETA {formatEtaClock(arrival, zone)}
-          </p>
-        ) : null}
-      </section>
-    );
-  }
   const stop = item.bonus;
+  const route = stopRoute(snapshot, stop.BonusCode);
+  const arrival = eta(snapshot, stop.BonusCode, now);
   return (
     <section className="mt-6 rounded border border-neutral-300 p-3">
       <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
