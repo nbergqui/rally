@@ -16,6 +16,7 @@ import {
 import {
   eta,
   etaForRouteItem,
+  estimateGasEta,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
@@ -552,6 +553,7 @@ export function Ride({
               item={item}
               snapshot={snapshot}
               now={now}
+              milesToEmpty={milesToEmpty}
               onVisited={onStopVisited}
               onDwell={onStopDwell}
               onRemove={onRemoveStop}
@@ -902,6 +904,7 @@ function IncludedOpsStop({
   item,
   snapshot,
   now,
+  milesToEmpty,
   onVisited,
   onDwell,
   onRemove,
@@ -910,6 +913,7 @@ function IncludedOpsStop({
   item: Extract<RouteItem, { kind: "stop" }>;
   snapshot: Snapshot;
   now: Date;
+  milesToEmpty: number;
   onVisited: (stop: OpsStop, visited: boolean) => void;
   onDwell: (stop: OpsStop, minutes: number) => void;
   onRemove: (stop: OpsStop) => void;
@@ -917,10 +921,16 @@ function IncludedOpsStop({
 }) {
   const stop = item.stop;
   const showHalfwayEta = usesHalfwayBonusEta(stop.StopType);
+  const showGasEta = stop.StopType === "gas";
   const arrival = showHalfwayEta
     ? etaForRouteItem(snapshot, item.key, now)
-    : null;
-  const coords = showHalfwayEta ? coordsForRouteItem(snapshot, item) : null;
+    : showGasEta
+      ? estimateGasEta(snapshot, item.key, now, milesToEmpty)
+      : null;
+  const coords =
+    showHalfwayEta || showGasEta
+      ? coordsForRouteItem(snapshot, item, milesToEmpty)
+      : null;
   const timeZone =
     coords != null
       ? resolveEtaTimeZone({

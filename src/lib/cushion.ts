@@ -12,6 +12,7 @@ import {
   dwellMinutesOnAllStops,
   dwellMinutesOnUnvisitedStops,
   flankingBonuses,
+  gasHopPosition,
   routeItemsOnLeg,
   unvisitedRouteItems,
   usesHalfwayBonusEta,
@@ -454,12 +455,42 @@ export function stopRoute(
 export function etaZoneCoords(
   snapshot: Snapshot,
   key: string,
+  milesToEmpty?: number,
 ): { latitude: number | null; longitude: number | null } {
   const item =
     unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
     routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
   if (!item) return { latitude: null, longitude: null };
-  return coordsForRouteItem(snapshot, item);
+  return coordsForRouteItem(snapshot, item, milesToEmpty);
+}
+
+/**
+ * Display-only gas ETA: hop mph between flanking bonuses, applied to the
+ * estimated miles from the previous bonus to this gas. Does not feed cushion,
+ * remaining, or other rally timing math.
+ */
+export function estimateGasEta(
+  snapshot: Snapshot,
+  key: string,
+  now: Date,
+  milesToEmpty?: number,
+): Date | null {
+  const window = legWindow(snapshot, now);
+  if (!window) return null;
+  const pos = gasHopPosition(snapshot, key, milesToEmpty);
+  if (!pos) return null;
+  const prevArrival = eta(snapshot, pos.prev.BonusCode, now);
+  if (!prevArrival) return null;
+
+  // mph = distance / hours; minutes = miles / mph * 60
+  //      = miles * travelMinutes / hopMiles
+  const travelMinutes =
+    (pos.milesFromPrev / pos.hop.distanceMiles) * pos.hop.travelTimeMinutes;
+  return new Date(
+    prevArrival.getTime() +
+      (pos.prev.LayoverMinutes || 0) * 60 * 1000 +
+      travelMinutes * 60 * 1000,
+  );
 }
 
 /** Zero-padded, matching the per-stop lines on the current screen. */

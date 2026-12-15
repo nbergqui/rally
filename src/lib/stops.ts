@@ -220,13 +220,165 @@ export function midpointCoords(
   };
 }
 
+/** Interpolate coords along the prev→next bonus hop at `fraction` (0–1). */
+export function interpolateBonusCoords(
+  a: Bonus,
+  b: Bonus,
+  fraction: number,
+): { latitude: number; longitude: number } | null {
+  if (!hasCoordinates(a) || !hasCoordinates(b)) return null;
+  const t = Math.min(1, Math.max(0, fraction));
+  return {
+    latitude: a.Latitude! + (b.Latitude! - a.Latitude!) * t,
+    longitude: a.Longitude! + (b.Longitude! - a.Longitude!) * t,
+  };
+}
+
+export type GasHopPosition = {
+  prev: Bonus;
+  next: Bonus;
+  hop: Hop;
+  /** Miles from prev bonus toward next along the hop. */
+  milesFromPrev: number;
+  /** 0–1 share of the hop (for coords). */
+  fraction: number;
+};
+
+/**
+ * Planned miles-from-prev-bonus for each gas on each hop, matching
+ * `placeGasAlongBonuses` mile markers (keyed `${from}->${to}`).
+ */
+export function plannedGasMilesByHop(
+  bonuses: Bonus[],
+  hops: Hop[],
+  firstMilesToEmpty: number,
+  subsequentMiles: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  remainingHops: Hop[] = [],
+  unvisited: Bonus[] = bonuses.filter((bonus) => !bonus.Visited),
+): Map<string, number[]> {
+  const byHop = new Map<string, number[]>();
+  if (bonuses.length < 2 || firstMilesToEmpty <= 0 || subsequentMiles <= 0) {
+    return byHop;
+  }
+
+  const chain = unvisited.length > 0 ? unvisited : bonuses;
+  const segments = gasSegmentsFromCurrent(
+    bonuses,
+    hops,
+    remainingHops,
+    chain,
+  );
+  const walk =
+    segments.length > 0
+      ? segments
+      : bonuses.slice(0, -1).map((_, i) => ({
+          afterBonusIndex: i,
+          miles:
+            hopBetween(hops, bonuses[i].BonusCode, bonuses[i + 1].BonusCode)
+              ?.distanceMiles ?? 0,
+        }));
+
+  let totalMiles = 0;
+  let gasIndex = 0;
+  let nextAt = firstMilesToEmpty;
+
+  for (const segment of walk) {
+    if (segment.afterBonusIndex >= bonuses.length - 1) {
+      totalMiles += segment.miles;
+      continue;
+    }
+    const from = bonuses[segment.afterBonusIndex].BonusCode;
+    const to = bonuses[segment.afterBonusIndex + 1].BonusCode;
+    const key = `${from}->${to}`;
+    while (totalMiles + segment.miles >= nextAt - 1e-9) {
+      const milesFromPrev = Math.max(0, nextAt - totalMiles);
+      const list = byHop.get(key) ?? [];
+      list.push(milesFromPrev);
+      byHop.set(key, list);
+      gasIndex += 1;
+      nextAt = firstMilesToEmpty + gasIndex * subsequentMiles;
+    }
+    totalMiles += segment.miles;
+  }
+  return byHop;
+}
+
+/**
+ * Estimate where a gas stop sits on the flanking-bonus hop (display-only).
+ * Prefers reconstructed placement miles; falls back to even spacing on the hop.
+ */
+export function gasHopPosition(
+  snapshot: Snapshot,
+  itemKey: string,
+  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+): GasHopPosition | null {
+  const { prev, next } = flankingBonuses(snapshot, itemKey);
+  if (!prev || !next) return null;
+  const hop =
+    hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode) ??
+    hopBetween(snapshot.remainingHops, prev.BonusCode, next.BonusCode);
+  if (!hop || hop.distanceMiles <= 0 || hop.travelTimeMinutes <= 0) {
+    return null;
+  }
+
+  const items = routeItemsOnLeg(snapshot);
+  const gasIndex = items.findIndex((entry) => entry.key === itemKey);
+  if (gasIndex < 0) return null;
+
+  const gasesOnHop: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const entry = items[i];
+    if (entry.kind !== "stop" || entry.stop.StopType !== "gas") continue;
+    const flanks = flankingBonuses(snapshot, entry.key);
+    if (
+      flanks.prev?.BonusCode === prev.BonusCode &&
+      flanks.next?.BonusCode === next.BonusCode
+    ) {
+      gasesOnHop.push(entry.key);
+    }
+  }
+  const order = gasesOnHop.indexOf(itemKey);
+  if (order < 0) return null;
+
+  const planned = plannedGasMilesByHop(
+    includedOnLeg(snapshot),
+    snapshot.hops,
+    Math.max(1, Math.round(milesToEmpty)),
+    DEFAULT_GAS_MILES_TO_EMPTY,
+    snapshot.remainingHops,
+    unvisitedIncluded(snapshot),
+  );
+  const hopKey = `${prev.BonusCode}->${next.BonusCode}`;
+  const plannedMiles = planned.get(hopKey) ?? [];
+
+  let milesFromPrev: number;
+  if (plannedMiles.length === gasesOnHop.length) {
+    milesFromPrev = plannedMiles[order];
+  } else {
+    // Moved / mismatched count: space evenly between the flanking bonuses.
+    milesFromPrev =
+      (hop.distanceMiles * (order + 1)) / (gasesOnHop.length + 1);
+  }
+  milesFromPrev = Math.min(hop.distanceMiles, Math.max(0, milesFromPrev));
+  const fraction = milesFromPrev / hop.distanceMiles;
+  return { prev, next, hop, milesFromPrev, fraction };
+}
+
 /** Coordinates for ETA zone: nearest earlier bonus with coords, else later. */
 export function coordsForRouteItem(
   snapshot: Snapshot,
   item: RouteItem,
+  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
 ): { latitude: number | null; longitude: number | null } {
   if (item.kind === "bonus") {
     return { latitude: item.bonus.Latitude, longitude: item.bonus.Longitude };
+  }
+  if (item.stop.StopType === "gas") {
+    const pos = gasHopPosition(snapshot, item.key, milesToEmpty);
+    if (pos) {
+      const coords = interpolateBonusCoords(pos.prev, pos.next, pos.fraction);
+      if (coords) return coords;
+    }
   }
   if (usesHalfwayBonusEta(item.stop.StopType)) {
     const { prev, next } = flankingBonuses(snapshot, item.key);

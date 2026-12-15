@@ -3,6 +3,7 @@ import {
   cushionLabel,
   eta,
   etaForRouteItem,
+  estimateGasEta,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
@@ -379,6 +380,81 @@ describe("meal/rest halfway ETA", () => {
     expect(etaForRouteItem(ride, stopKey(3), now)?.toISOString()).toBe(
       "2026-12-08T16:50:00.000Z",
     );
+  });
+});
+
+describe("estimateGasEta (display-only)", () => {
+  it("uses hop mph from prev bonus to the planned miles marker", () => {
+    // A→B: 120 miles in 120 min → 60 mph. Gas at 60 miles to empty on that hop.
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 30,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 7,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(eta(ride, "A", now)?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
+    // 60 miles at 60 mph → 60 minutes after A
+    expect(estimateGasEta(ride, stopKey(7), now, 60)?.toISOString()).toBe(
+      "2026-12-08T16:00:00.000Z",
+    );
+  });
+
+  it("does not change remaining minutes (gas ETA is display-only)", () => {
+    const withGas = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 10, LayoverMinutes: 0 }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 30,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 7,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      hops: [hop("A", "B", 60, 100)],
+    });
+    const withoutEtaCall = remainingMinutes(withGas);
+    estimateGasEta(withGas, stopKey(7), during, 50);
+    expect(remainingMinutes(withGas)).toBe(withoutEtaCall);
   });
 });
 
