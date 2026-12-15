@@ -2,6 +2,10 @@
 
 import { z } from "zod";
 import { getPrisma } from "./db";
+import {
+  latestRiderPositionOrderBy,
+  positionFromRiderRow,
+} from "./rider-position";
 import { getHops } from "./routes";
 import {
   hopRequestSchema,
@@ -11,7 +15,6 @@ import {
 } from "./snapshot";
 
 const bonusCodeSchema = z.string().min(1);
-const RIDER_POSITION_ID = 1;
 
 export async function fetchHops(input: unknown): Promise<Hop[]> {
   const requests = z.array(hopRequestSchema).parse(input);
@@ -19,30 +22,19 @@ export async function fetchHops(input: unknown): Promise<Hop[]> {
 }
 
 export async function loadLastKnownPosition(): Promise<Position | null> {
-  const row = await getPrisma().rallyRiderPosition.findUnique({
-    where: { Id: RIDER_POSITION_ID },
+  const row = await getPrisma().rallyRiderPosition.findFirst({
+    orderBy: latestRiderPositionOrderBy,
   });
   if (!row) return null;
-  const latitude = Number(row.Latitude);
-  const longitude = Number(row.Longitude);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
-  if (latitude === 0 && longitude === 0) return null;
-  return { latitude, longitude };
+  return positionFromRiderRow(row);
 }
 
 export async function persistLastKnownPosition(
   input: unknown,
 ): Promise<Position> {
   const position = positionSchema.parse(input);
-  const prisma = getPrisma();
-  await prisma.rallyRiderPosition.upsert({
-    where: { Id: RIDER_POSITION_ID },
-    create: {
-      Id: RIDER_POSITION_ID,
-      Latitude: position.latitude,
-      Longitude: position.longitude,
-    },
-    update: {
+  await getPrisma().rallyRiderPosition.create({
+    data: {
       Latitude: position.latitude,
       Longitude: position.longitude,
       UpdatedAt: new Date(),
