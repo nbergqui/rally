@@ -104,6 +104,22 @@ export function stopTypeLabel(type: StopType): string {
 }
 
 export type MealPeriod = "Breakfast" | "Lunch" | "Dinner";
+export type RestPeriod = "Early" | "Late";
+
+function localMinutesInZone(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 12);
+  const minute = Number(
+    parts.find((part) => part.type === "minute")?.value ?? 0,
+  );
+  const normalizedHour = hour === 24 ? 0 : hour;
+  return normalizedHour * 60 + minute;
+}
 
 /**
  * Local-time meal window (minutes from midnight).
@@ -117,33 +133,52 @@ export function mealPeriodFromLocalMinutes(totalMinutes: number): MealPeriod {
 }
 
 export function mealPeriodFromDate(date: Date, timeZone: string): MealPeriod {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "numeric",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 12);
-  const minute = Number(
-    parts.find((part) => part.type === "minute")?.value ?? 0,
-  );
-  const normalizedHour = hour === 24 ? 0 : hour;
-  return mealPeriodFromLocalMinutes(normalizedHour * 60 + minute);
+  return mealPeriodFromLocalMinutes(localMinutesInZone(date, timeZone));
 }
 
-/** Title for an ops stop; meals include Breakfast/Lunch/Dinner. */
+/**
+ * Local-time rest window (minutes from midnight).
+ * Early 10:00–22:00, Late 22:00–10:00 (10am cutover for the next label).
+ */
+export function restPeriodFromLocalMinutes(totalMinutes: number): RestPeriod {
+  const m = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  if (m >= 10 * 60 && m < 22 * 60) return "Early";
+  return "Late";
+}
+
+export function restPeriodFromDate(date: Date, timeZone: string): RestPeriod {
+  return restPeriodFromLocalMinutes(localMinutesInZone(date, timeZone));
+}
+
+/** Meal/rest use halfway ETA between flanking bonuses. */
+export function usesHalfwayBonusEta(stopType: StopType): boolean {
+  return stopType === "meal" || stopType === "rest";
+}
+
+/** Title for an ops stop; meals/rests include time-of-day labels. */
 export function opsStopTitle(
   stop: OpsStop,
   options: { arrival?: Date | null; timeZone?: string | null } = {},
 ): string {
-  if (stop.StopType !== "meal") return stopTypeLabel(stop.StopType);
-  let period: MealPeriod = "Lunch";
-  if (options.arrival && options.timeZone) {
-    period = mealPeriodFromDate(options.arrival, options.timeZone);
-  } else if (stop.ScheduledMinutes != null) {
-    period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
+  if (stop.StopType === "meal") {
+    let period: MealPeriod = "Lunch";
+    if (options.arrival && options.timeZone) {
+      period = mealPeriodFromDate(options.arrival, options.timeZone);
+    } else if (stop.ScheduledMinutes != null) {
+      period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
+    }
+    return `Meal - ${period}`;
   }
-  return `Meal - ${period}`;
+  if (stop.StopType === "rest") {
+    let period: RestPeriod = "Late";
+    if (options.arrival && options.timeZone) {
+      period = restPeriodFromDate(options.arrival, options.timeZone);
+    } else if (stop.ScheduledMinutes != null) {
+      period = restPeriodFromLocalMinutes(stop.ScheduledMinutes);
+    }
+    return `Rest - ${period}`;
+  }
+  return stopTypeLabel(stop.StopType);
 }
 
 /** Nearest included bonuses before/after a route item (skips gas/rest). */
@@ -173,7 +208,7 @@ export function flankingBonuses(
   return { prev, next };
 }
 
-/** Geographic midpoint of two bonuses (for meal ETA zone). */
+/** Geographic midpoint of two bonuses (for meal/rest ETA zone). */
 export function midpointCoords(
   a: Bonus,
   b: Bonus,
@@ -193,7 +228,7 @@ export function coordsForRouteItem(
   if (item.kind === "bonus") {
     return { latitude: item.bonus.Latitude, longitude: item.bonus.Longitude };
   }
-  if (item.stop.StopType === "meal") {
+  if (usesHalfwayBonusEta(item.stop.StopType)) {
     const { prev, next } = flankingBonuses(snapshot, item.key);
     if (prev && next) {
       const mid = midpointCoords(prev, next);

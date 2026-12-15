@@ -305,9 +305,9 @@ describe("stop detail", () => {
   });
 });
 
-describe("meal halfway ETA", () => {
-  it("is halfway along the prev→next bonus hop, skipping gas/rest neighbors", () => {
-    const ride = snapshot({
+describe("meal/rest halfway ETA", () => {
+  function midwayRide(stopType: "meal" | "rest", stopId: number) {
+    return snapshot({
       bonuses: [
         bonus({
           BonusCode: "A",
@@ -346,28 +346,39 @@ describe("meal halfway ETA", () => {
           ScheduledMinutes: null,
         },
         {
-          StopId: 2,
+          StopId: stopId,
           Leg: LEG,
-          StopType: "meal",
+          StopType: stopType,
           Ordinal: 40,
-          DwellMinutes: 30,
+          DwellMinutes: stopType === "meal" ? 30 : 360,
           Visited: false,
-          ScheduledMinutes: 12 * 60,
+          ScheduledMinutes: stopType === "meal" ? 12 * 60 : 22 * 60 + 30,
         },
       ],
-      // Hop into A so the first bonus has a route; B/C follow.
       hops: [
         hop("START_PAD", "A", 0, 0),
         hop("A", "B", 60, 100),
         hop("B", "C", 60, 100),
       ],
     });
+  }
+
+  it("is halfway along the prev→next bonus hop for meals, skipping gas neighbors", () => {
+    const ride = midwayRide("meal", 2);
     const now = new Date("2026-12-08T14:00:00.000Z");
     // A at start, gas dwell 10, hop A→B 60 → B at 16:10Z; + layover 10 + half of B→C (30)
-    const prev = eta(ride, "B", now);
-    expect(prev?.toISOString()).toBe("2026-12-08T16:10:00.000Z");
-    const mealEta = etaForRouteItem(ride, stopKey(2), now);
-    expect(mealEta?.toISOString()).toBe("2026-12-08T16:50:00.000Z");
+    expect(eta(ride, "B", now)?.toISOString()).toBe("2026-12-08T16:10:00.000Z");
+    expect(etaForRouteItem(ride, stopKey(2), now)?.toISOString()).toBe(
+      "2026-12-08T16:50:00.000Z",
+    );
+  });
+
+  it("uses the same halfway rule for rest stops", () => {
+    const ride = midwayRide("rest", 3);
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(etaForRouteItem(ride, stopKey(3), now)?.toISOString()).toBe(
+      "2026-12-08T16:50:00.000Z",
+    );
   });
 });
 

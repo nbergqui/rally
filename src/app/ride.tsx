@@ -70,6 +70,7 @@ import {
   opsStopTitle,
   recalculateOpsStops,
   routeItemsOnLeg,
+  usesHalfwayBonusEta,
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
@@ -915,10 +916,11 @@ function IncludedOpsStop({
   onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
   const stop = item.stop;
-  const arrival =
-    stop.StopType === "meal" ? etaForRouteItem(snapshot, item.key, now) : null;
-  const coords =
-    stop.StopType === "meal" ? coordsForRouteItem(snapshot, item) : null;
+  const showHalfwayEta = usesHalfwayBonusEta(stop.StopType);
+  const arrival = showHalfwayEta
+    ? etaForRouteItem(snapshot, item.key, now)
+    : null;
+  const coords = showHalfwayEta ? coordsForRouteItem(snapshot, item) : null;
   const timeZone =
     coords != null
       ? resolveEtaTimeZone({

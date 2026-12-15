@@ -15,6 +15,8 @@ import {
   placeGasAlongBonuses,
   recalculateOpsStops,
   resetTempStopIdsForTests,
+  restPeriodFromDate,
+  restPeriodFromLocalMinutes,
   routeItemsOnLeg,
   stopKey,
 } from "./stops";
@@ -319,7 +321,7 @@ describe("meal period and title", () => {
     ).toBe("Breakfast");
   });
 
-  it("titles meals with the period and leaves gas/rest plain", () => {
+  it("titles meals with the period and leaves gas plain", () => {
     const meal: OpsStop = {
       StopId: 1,
       Leg: LEG,
@@ -343,6 +345,49 @@ describe("meal period and title", () => {
         ScheduledMinutes: null,
       }),
     ).toBe("Gas");
+  });
+});
+
+describe("rest period and title", () => {
+  it("maps local minutes to Early / Late with 10am and 10pm cutovers", () => {
+    expect(restPeriodFromLocalMinutes(10 * 60)).toBe("Early");
+    expect(restPeriodFromLocalMinutes(21 * 60 + 59)).toBe("Early");
+    expect(restPeriodFromLocalMinutes(22 * 60)).toBe("Late");
+    expect(restPeriodFromLocalMinutes(9 * 60 + 59)).toBe("Late");
+  });
+
+  it("classifies from a wall-clock date in a zone", () => {
+    // 2026-12-08 15:00 CT = 21:00Z → Early
+    expect(
+      restPeriodFromDate(new Date("2026-12-08T21:00:00.000Z"), "America/Chicago"),
+    ).toBe("Early");
+    // 2026-12-08 22:30 CT = 2026-12-09T04:30Z → Late
+    expect(
+      restPeriodFromDate(new Date("2026-12-09T04:30:00.000Z"), "America/Chicago"),
+    ).toBe("Late");
+    // 2026-12-08 08:00 CT = 14:00Z → Late (before 10am cutover)
+    expect(
+      restPeriodFromDate(new Date("2026-12-08T14:00:00.000Z"), "America/Chicago"),
+    ).toBe("Late");
+  });
+
+  it("titles rests as Rest - Early|Late", () => {
+    const rest: OpsStop = {
+      StopId: 1,
+      Leg: LEG,
+      StopType: "rest",
+      Ordinal: 40,
+      DwellMinutes: 360,
+      Visited: false,
+      ScheduledMinutes: 22 * 60 + 30,
+    };
+    expect(opsStopTitle(rest)).toBe("Rest - Late");
+    expect(
+      opsStopTitle(rest, {
+        arrival: new Date("2026-12-08T21:00:00.000Z"),
+        timeZone: "America/Chicago",
+      }),
+    ).toBe("Rest - Early");
   });
 });
 

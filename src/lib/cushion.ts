@@ -14,6 +14,7 @@ import {
   flankingBonuses,
   routeItemsOnLeg,
   unvisitedRouteItems,
+  usesHalfwayBonusEta,
   type RouteItem,
 } from "./stops";
 
@@ -482,12 +483,12 @@ export function etaForRouteItem(
   const window = legWindow(snapshot, now);
   if (!window) return null;
 
-  // Meal ETA: halfway along the hop between flanking bonuses (gas/rest ignored
-  // when choosing neighbors). Uses prev arrival + layover + half travel.
+  // Meal/rest ETA: halfway along the hop between flanking bonuses (other ops
+  // stops ignored when choosing neighbors). Prev arrival + layover + half travel.
   const item =
     unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
     routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
-  if (item?.kind === "stop" && item.stop.StopType === "meal") {
+  if (item?.kind === "stop" && usesHalfwayBonusEta(item.stop.StopType)) {
     const { prev, next } = flankingBonuses(snapshot, key);
     if (prev && next) {
       const prevArrival = eta(snapshot, prev.BonusCode, now);
