@@ -469,34 +469,28 @@ export function Ride({
         liveGps={liveGps}
       />
 
-      <section className="mt-6 space-y-2">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-base">
-            Miles to empty
-            <input
-              type="number"
-              min={1}
-              className="w-28 border border-neutral-400 px-2 py-2 text-lg"
-              value={milesToEmpty}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (!Number.isFinite(value)) return;
-                setMilesToEmpty(Math.max(1, Math.round(value)));
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            className="min-h-11 rounded bg-neutral-800 px-4 text-white"
-            onClick={() => void onRecalculateStops()}
-          >
-            Recalculate all
-          </button>
-        </div>
-        <p className="text-sm text-neutral-600">
-          Next gas only from your current location; later gas stops every{" "}
-          {DEFAULT_GAS_MILES_TO_EMPTY} miles.
-        </p>
+      <section className="mt-6 flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-base">
+          Miles to empty
+          <input
+            type="number"
+            min={1}
+            className="w-28 border border-neutral-400 px-2 py-2 text-lg"
+            value={milesToEmpty}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (!Number.isFinite(value)) return;
+              setMilesToEmpty(Math.max(1, Math.round(value)));
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="min-h-11 rounded bg-neutral-800 px-4 text-white"
+          onClick={() => void onRecalculateStops()}
+        >
+          Recalculate all
+        </button>
       </section>
 
       <h2 className="mt-8 text-xl font-semibold">
