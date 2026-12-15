@@ -44,10 +44,12 @@ model RallyLeg {
   StartTime      DateTime? @db.DateTime
 }
 
-/// Singleton last GPS fix for the rider (one row, Id = 1).
+/// Append-only GPS fix history for the rider (latest = max UpdatedAt / Id).
 model RallyRiderPosition {
-  Id        Int      @id
+  Id        Int      @id(map: "PK_RallyRiderPosition") @default(autoincrement())
   Latitude  Decimal  @db.Decimal(9, 6)
   Longitude Decimal  @db.Decimal(9, 6)
   UpdatedAt DateTime @default(dbgenerated("getutcdate()"), map: "DF_RallyRiderPosition_UpdatedAt")
+
+  @@index([UpdatedAt(sort: Desc)], map: "IX_RallyRiderPosition_UpdatedAt")
 }
