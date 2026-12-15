@@ -86,7 +86,7 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
 describe("placeGasAlongBonuses", () => {
   beforeEach(() => resetTempStopIdsForTests());
 
-  it("inserts a gas stop every N miles between start and end", () => {
+  it("inserts gas at first miles-to-empty then every 250 miles", () => {
     const bonuses = snapshot().bonuses;
     const hops = snapshot().hops;
     const nodes = placeGasAlongBonuses(bonuses, hops, 250);
@@ -103,17 +103,81 @@ describe("placeGasAlongBonuses", () => {
     ).toBe(true);
   });
 
+  it("uses miles-to-empty only for the next gas; later gases use 250", () => {
+    const bonuses = [
+      bonus({ BonusCode: "A", BonusID: 1, Ordinal: 10 }),
+      bonus({
+        BonusCode: "B",
+        BonusID: 2,
+        Ordinal: 20,
+        Latitude: 42,
+        Longitude: -90,
+      }),
+      bonus({
+        BonusCode: "C",
+        BonusID: 3,
+        Ordinal: 30,
+        Latitude: 43,
+        Longitude: -89,
+      }),
+      bonus({
+        BonusCode: "D",
+        BonusID: 4,
+        Ordinal: 40,
+        Points: 0,
+        Latitude: 44,
+        Longitude: -88,
+      }),
+    ];
+    const hops = [
+      hop("A", "B", 60, 200),
+      hop("B", "C", 60, 200),
+      hop("C", "D", 60, 200),
+    ];
+    // Markers at 50, 300, 550 from current location (50 then +250 twice).
+    const nodes = placeGasAlongBonuses(bonuses, hops, 50, 250);
+    const types = nodes.map((node) =>
+      node.kind === "bonus" ? node.bonus.BonusCode : node.stopType,
+    );
+    expect(types).toEqual(["A", "gas", "B", "gas", "C", "gas", "D"]);
+  });
+
   it("never places gas before start or after end", () => {
     const nodes = placeGasAlongBonuses(
       snapshot().bonuses,
       snapshot().hops,
       100,
+      250,
     );
     expect(nodes[0]).toMatchObject({ kind: "bonus", bonus: { BonusCode: "START" } });
     expect(nodes[nodes.length - 1]).toMatchObject({
       kind: "bonus",
       bonus: { BonusCode: "END" },
     });
+  });
+
+  it("measures the first interval from a GPS remaining hop when present", () => {
+    const bonuses = snapshot().bonuses;
+    const hops = snapshot().hops;
+    // 40 miles to START, then 250 + 250. First gas at 40 (on approach → after START),
+    // then at 40+250=290 (on START→MID), then at 540 (on MID→END).
+    const remaining = [
+      hop("CURRENT_LOCATION", "START", 30, 40),
+      hop("START", "MID", 120, 250),
+      hop("MID", "END", 120, 250),
+    ];
+    const nodes = placeGasAlongBonuses(
+      bonuses,
+      hops,
+      40,
+      250,
+      remaining,
+      bonuses,
+    );
+    const types = nodes.map((node) =>
+      node.kind === "bonus" ? node.bonus.BonusCode : node.stopType,
+    );
+    expect(types).toEqual(["START", "gas", "gas", "MID", "gas", "END"]);
   });
 });
 

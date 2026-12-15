@@ -1,4 +1,5 @@
 import {
+  CURRENT_LOCATION,
   type Bonus,
   type Hop,
   type OpsStop,
@@ -10,6 +11,7 @@ import {
   includedOnLeg,
   setOrdinals,
   STOP_TYPES,
+  unvisitedIncluded,
 } from "./snapshot";
 import { resolveEtaTimeZone } from "./timezone";
 
@@ -234,44 +236,125 @@ type PlannedNode =
     };
 
 /**
- * Place gas stops every `milesToEmpty` along planned bonus→bonus hops.
- * Inserts after the start bonus and before the end bonus only.
+ * Mile segments from the rider's current location along the remaining route:
+ * GPS→first unvisited (when present), then unvisited bonus→bonus hops.
+ * Each segment records which included-bonus index the gas should sit after.
+ */
+export function gasSegmentsFromCurrent(
+  bonuses: Bonus[],
+  hops: Hop[],
+  remainingHops: Hop[],
+  unvisited: Bonus[],
+): { afterBonusIndex: number; miles: number }[] {
+  if (bonuses.length < 2 || unvisited.length === 0) return [];
+
+  const segments: { afterBonusIndex: number; miles: number }[] = [];
+  const first = unvisited[0];
+  const firstIdx = bonuses.findIndex(
+    (bonus) => bonus.BonusCode === first.BonusCode,
+  );
+  if (firstIdx < 0) return [];
+
+  const gpsHop = remainingHops.find(
+    (hop) =>
+      hop.fromBonusCode === CURRENT_LOCATION &&
+      hop.toBonusCode === first.BonusCode,
+  );
+  if (gpsHop && gpsHop.distanceMiles > 0) {
+    // Never before start: clamp approach-to-start onto "after start".
+    const after = firstIdx > 0 ? firstIdx - 1 : 0;
+    segments.push({ afterBonusIndex: after, miles: gpsHop.distanceMiles });
+  }
+
+  for (let i = 0; i < unvisited.length - 1; i++) {
+    const hop =
+      hopBetween(hops, unvisited[i].BonusCode, unvisited[i + 1].BonusCode) ??
+      hopBetween(
+        remainingHops,
+        unvisited[i].BonusCode,
+        unvisited[i + 1].BonusCode,
+      );
+    const afterIdx = bonuses.findIndex(
+      (bonus) => bonus.BonusCode === unvisited[i].BonusCode,
+    );
+    if (afterIdx < 0 || afterIdx >= bonuses.length - 1) continue;
+    segments.push({
+      afterBonusIndex: afterIdx,
+      miles: hop?.distanceMiles ?? 0,
+    });
+  }
+  return segments;
+}
+
+/**
+ * Place gas stops along the remaining route from the rider's current location.
+ * The next gas uses `firstMilesToEmpty`; every later gas uses `subsequentMiles`
+ * (default 250). Inserts after the start bonus and before the end bonus only.
  */
 export function placeGasAlongBonuses(
   bonuses: Bonus[],
   hops: Hop[],
-  milesToEmpty: number,
+  firstMilesToEmpty: number,
+  subsequentMiles: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  remainingHops: Hop[] = [],
+  unvisited: Bonus[] = bonuses.filter((bonus) => !bonus.Visited),
 ): PlannedNode[] {
-  if (bonuses.length < 2 || milesToEmpty <= 0) {
-    return bonuses.map((bonus) => ({ kind: "bonus", bonus }));
+  const asBonusesOnly = () =>
+    bonuses.map((bonus): PlannedNode => ({ kind: "bonus", bonus }));
+
+  if (bonuses.length < 2 || firstMilesToEmpty <= 0 || subsequentMiles <= 0) {
+    return asBonusesOnly();
   }
 
-  let totalMiles = 0;
-  let nextAt = milesToEmpty;
-  const insertions: { afterBonusIndex: number; count: number }[] = [];
+  const chain =
+    unvisited.length > 0
+      ? unvisited
+      : bonuses;
+  const segments = gasSegmentsFromCurrent(
+    bonuses,
+    hops,
+    remainingHops,
+    chain,
+  );
 
-  for (let i = 0; i < bonuses.length - 1; i++) {
-    const hop = hopBetween(
-      hops,
-      bonuses[i].BonusCode,
-      bonuses[i + 1].BonusCode,
-    );
-    const hopMiles = hop?.distanceMiles ?? 0;
+  // No remaining-path segments (e.g. empty hops): fall back to full planned chain.
+  const walk =
+    segments.length > 0
+      ? segments
+      : bonuses.slice(0, -1).map((_, i) => ({
+          afterBonusIndex: i,
+          miles:
+            hopBetween(hops, bonuses[i].BonusCode, bonuses[i + 1].BonusCode)
+              ?.distanceMiles ?? 0,
+        }));
+
+  let totalMiles = 0;
+  let gasIndex = 0;
+  let nextAt = firstMilesToEmpty;
+  const insertions = new Map<number, number>();
+
+  for (const segment of walk) {
     let count = 0;
-    while (totalMiles + hopMiles >= nextAt - 1e-9) {
+    while (totalMiles + segment.miles >= nextAt - 1e-9) {
       count += 1;
-      nextAt += milesToEmpty;
+      gasIndex += 1;
+      nextAt = firstMilesToEmpty + gasIndex * subsequentMiles;
     }
-    totalMiles += hopMiles;
-    if (count > 0) insertions.push({ afterBonusIndex: i, count });
+    totalMiles += segment.miles;
+    if (count > 0 && segment.afterBonusIndex < bonuses.length - 1) {
+      insertions.set(
+        segment.afterBonusIndex,
+        (insertions.get(segment.afterBonusIndex) ?? 0) + count,
+      );
+    }
   }
 
   const rebuilt: PlannedNode[] = [];
   for (let i = 0; i < bonuses.length; i++) {
     rebuilt.push({ kind: "bonus", bonus: bonuses[i] });
-    const found = insertions.find((entry) => entry.afterBonusIndex === i);
-    if (found && i < bonuses.length - 1) {
-      for (let g = 0; g < found.count; g++) {
+    const count = insertions.get(i) ?? 0;
+    if (count > 0 && i < bonuses.length - 1) {
+      for (let g = 0; g < count; g++) {
         rebuilt.push({
           kind: "stop",
           stopType: "gas",
@@ -391,8 +474,9 @@ function packNodes(
  * window. Prior ops stops on the leg are replaced (recalculate is planning).
  *
  * Placement rules (also documented in the PR):
- * - Gas: every `milesToEmpty` along bonus→bonus hop miles; zero-distance nodes
- *   between the bonuses that bound that mile marker; never before start / after end.
+ * - Gas: from the rider's current location along the remaining route, the next
+ *   gas uses `milesToEmpty`; every later gas uses the 250-mile default.
+ *   Zero-distance nodes; never before start / after end.
  * - Meal/rest: one per local calendar day of the leg window at the default clock
  *   times; inserted after the last route node whose planned arrival (from leg
  *   start, hops + prior layovers/dwells) is at or before that instant; clamped
@@ -406,7 +490,14 @@ export function recalculateOpsStops(
 ): RecalculateStopsResult {
   const bonuses = includedOnLeg(snapshot);
   const miles = Math.max(1, Math.round(milesToEmpty));
-  let nodes = placeGasAlongBonuses(bonuses, snapshot.hops, miles);
+  let nodes = placeGasAlongBonuses(
+    bonuses,
+    snapshot.hops,
+    miles,
+    DEFAULT_GAS_MILES_TO_EMPTY,
+    snapshot.remainingHops,
+    unvisitedIncluded(snapshot),
+  );
 
   const leg = activeLegRecord(snapshot);
   if (leg?.StartTime && leg.CheckpointTime && bonuses.length >= 2) {
@@ -459,7 +550,14 @@ export function recalculateGasStops(
 ): RecalculateStopsResult {
   const bonuses = includedOnLeg(snapshot);
   const miles = Math.max(1, Math.round(milesToEmpty));
-  const gasNodes = placeGasAlongBonuses(bonuses, snapshot.hops, miles);
+  const gasNodes = placeGasAlongBonuses(
+    bonuses,
+    snapshot.hops,
+    miles,
+    DEFAULT_GAS_MILES_TO_EMPTY,
+    snapshot.remainingHops,
+    unvisitedIncluded(snapshot),
+  );
   const kept = stopsOnLeg(snapshot).filter(
     (stop) => stop.StopType === "meal" || stop.StopType === "rest",
   );
