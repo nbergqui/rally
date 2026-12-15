@@ -22,7 +22,19 @@ model RallyBonuses {
   Ordinal        Int
   Include        Boolean @default(false, map: "DF__tmp_ms_xx__Inclu__7D0E9093")
   Visited        Boolean @default(false, map: "DF__tmp_ms_xx__Visit__7E02B4CC")
-  LayoverMinutes Int     @default(10, map: "DF__tmp_ms_xx__Layov__7EF6D905")
+  LayoverMinutes Int     @default(5, map: "DF_RallyBonuses_LayoverMinutes")
+}
+
+/// Ops stop (gas / meal / rest): time placeholder only — no lat/lon, no miles.
+model RallyStop {
+  StopId            Int      @id(map: "PK_RallyStop") @default(autoincrement())
+  Leg               Int
+  StopType          String   @db.VarChar(10)
+  Ordinal           Int
+  DwellMinutes      Int
+  Visited           Boolean  @default(false, map: "DF_RallyStop_Visited")
+  /// Meal/rest wall-clock target as minutes from local midnight; null for gas.
+  ScheduledMinutes  Int?
 }
 
 model RallyDirectionsCache {

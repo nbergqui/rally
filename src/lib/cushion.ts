@@ -6,6 +6,15 @@ import {
   includedOnLeg,
   unvisitedIncluded,
 } from "./snapshot";
+import {
+  coordsForRouteItem,
+  dwellMinutesOnAllStops,
+  dwellMinutesOnUnvisitedStops,
+  nextRouteItem,
+  routeItemsOnLeg,
+  unvisitedRouteItems,
+  type RouteItem,
+} from "./stops";
 
 export type StopRoute = {
   distanceMiles: number;
@@ -34,7 +43,7 @@ type GlanceShared = {
   totalMiles: number;
   totalTime: string;
   totalPoints: number;
-  nextStop: Bonus | null;
+  nextStop: RouteItem | null;
 };
 
 /** GPS present (or nothing left to ride): remaining and cushion are known. */
@@ -161,7 +170,8 @@ export function remainingMinutes(snapshot: Snapshot): number {
       unvisitedIncluded(snapshot).reduce(
         (sum, bonus) => sum + bonus.LayoverMinutes,
         0,
-      ),
+      ) +
+      dwellMinutesOnUnvisitedStops(snapshot),
   );
 }
 
@@ -171,7 +181,8 @@ export function totalMinutes(snapshot: Snapshot): number {
       includedOnLeg(snapshot).reduce(
         (sum, bonus) => sum + bonus.LayoverMinutes,
         0,
-      ),
+      ) +
+      dwellMinutesOnAllStops(snapshot),
   );
 }
 
@@ -219,9 +230,10 @@ export function cushionLabel(
 }
 
 /**
- * Planned hops between consecutive unvisited stops, plus layover on every
- * unvisited stop. Does not include a GPS→first hop, so this is a floor on
- * remaining drive when the fix is missing—not a full remaining estimate.
+ * Planned hops between consecutive unvisited bonuses, plus layover on every
+ * unvisited bonus and dwell on every unvisited ops stop. Does not include a
+ * GPS→first hop, so this is a floor on remaining drive when the fix is
+ * missing—not a full remaining estimate.
  */
 export function plannedRemainingFromUnvisited(snapshot: Snapshot): {
   minutes: number;
@@ -246,13 +258,14 @@ export function plannedRemainingFromUnvisited(snapshot: Snapshot): {
     0,
   );
   return {
-    minutes: Math.round(travel + layover),
+    minutes: Math.round(travel + layover + dwellMinutesOnUnvisitedStops(snapshot)),
     miles: Math.round(miles),
   };
 }
 
-export function nextStop(snapshot: Snapshot): Bonus | null {
-  return unvisitedIncluded(snapshot)[0] ?? null;
+/** @deprecated Prefer nextRouteItem — kept name for glance wiring. */
+export function nextStop(snapshot: Snapshot): RouteItem | null {
+  return nextRouteItem(snapshot);
 }
 
 export function glance(
@@ -280,8 +293,9 @@ export function glance(
     nextStop: nextStop(snapshot),
   };
 
-  const unvisited = unvisitedIncluded(snapshot);
-  const liveGpsMissing = !liveGps && unvisited.length > 0;
+  // GPS is only required while unvisited bonuses remain (ops stops have no drive).
+  const unvisitedBonuses = unvisitedIncluded(snapshot);
+  const liveGpsMissing = !liveGps && unvisitedBonuses.length > 0;
 
   if (liveGpsMissing) {
     const planned = plannedRemainingFromUnvisited(snapshot);
@@ -347,55 +361,93 @@ function hopBetween(
   );
 }
 
+function firstUnvisitedBonusIndex(unvisited: RouteItem[]): number {
+  return unvisited.findIndex((item) => item.kind === "bonus");
+}
+
 /**
- * Per-stop hop detail. The first unvisited stop uses the GPS hop when a
- * position is loaded. Later stops use the planned hop that arrives at that
- * bonus, including when that hop leaves a stop already marked visited.
+ * Per-item hop detail for bonuses and ops stops. Ops stops are zero-distance
+ * placeholders: travel/miles on the item itself are 0; running totals include
+ * prior bonus hops plus prior layovers/dwells. The first unvisited *bonus*
+ * uses the GPS hop when a position is loaded.
+ */
+export function routeItemDetail(
+  snapshot: Snapshot,
+  key: string,
+): StopRoute | null {
+  const unvisited = unvisitedRouteItems(snapshot);
+  const itemIndex = unvisited.findIndex((item) => item.key === key);
+  if (itemIndex === -1) return null;
+
+  const item = unvisited[itemIndex];
+  const firstBonusIndex = firstUnvisitedBonusIndex(unvisited);
+
+  let legDistance = 0;
+  let legTravel = 0;
+
+  if (item.kind === "bonus") {
+    if (!item.bonus.Latitude || !item.bonus.Longitude) return null;
+    const useGps =
+      snapshot.position != null && itemIndex === firstBonusIndex;
+    const route = useGps
+      ? hopTo(snapshot.remainingHops, item.bonus.BonusCode)
+      : hopTo(snapshot.hops, item.bonus.BonusCode);
+    if (!route) return null;
+    legDistance = route.distanceMiles;
+    legTravel = route.travelTimeMinutes;
+  }
+
+  let runningDistanceMiles = 0;
+  let runningTravelTimeMinutes = 0;
+  for (let i = 0; i <= itemIndex; i++) {
+    const current = unvisited[i];
+    if (current.kind === "bonus") {
+      const useGps =
+        snapshot.position != null && i === firstBonusIndex;
+      const currentRoute = useGps
+        ? hopTo(snapshot.remainingHops, current.bonus.BonusCode)
+        : hopTo(snapshot.hops, current.bonus.BonusCode);
+      if (currentRoute) {
+        runningDistanceMiles += currentRoute.distanceMiles;
+        runningTravelTimeMinutes += currentRoute.travelTimeMinutes;
+      }
+      if (i < itemIndex) {
+        runningTravelTimeMinutes += current.bonus.LayoverMinutes || 0;
+      }
+    } else if (i < itemIndex) {
+      runningTravelTimeMinutes += current.stop.DwellMinutes || 0;
+    }
+  }
+
+  return {
+    distanceMiles: Math.round(legDistance),
+    travelTimeMinutes: legTravel,
+    runningDistanceMiles: Math.round(runningDistanceMiles),
+    runningTravelTimeMinutes: Number(runningTravelTimeMinutes.toFixed(2)),
+  };
+}
+
+/**
+ * Per-bonus hop detail (legacy key = BonusCode). Prefer routeItemDetail for
+ * unified bonus/stop keys.
  */
 export function stopRoute(
   snapshot: Snapshot,
   bonusCode: string,
 ): StopRoute | null {
-  const bonus = includedOnLeg(snapshot).find(
-    (item) => item.BonusCode === bonusCode,
-  );
-  if (!bonus || !bonus.Latitude || !bonus.Longitude) return null;
+  return routeItemDetail(snapshot, `bonus:${bonusCode}`);
+}
 
-  const unvisited = unvisitedIncluded(snapshot);
-  const bonusIndex = unvisited.findIndex(
-    (item) => item.BonusCode === bonusCode,
-  );
-  if (bonusIndex === -1) return null;
-
-  const route =
-    bonusIndex === 0 && snapshot.position
-      ? hopTo(snapshot.remainingHops, bonusCode)
-      : hopTo(snapshot.hops, bonusCode);
-  if (!route) return null;
-
-  let runningDistanceMiles = 0;
-  let runningTravelTimeMinutes = 0;
-  for (let i = 0; i <= bonusIndex; i++) {
-    const current = unvisited[i];
-    const currentRoute =
-      i === 0 && snapshot.position
-        ? hopTo(snapshot.remainingHops, current.BonusCode)
-        : hopTo(snapshot.hops, current.BonusCode);
-    if (currentRoute) {
-      runningDistanceMiles += currentRoute.distanceMiles;
-      runningTravelTimeMinutes += currentRoute.travelTimeMinutes;
-    }
-    if (i < bonusIndex) {
-      runningTravelTimeMinutes += current.LayoverMinutes || 0;
-    }
-  }
-
-  return {
-    distanceMiles: Math.round(route.distanceMiles),
-    travelTimeMinutes: route.travelTimeMinutes,
-    runningDistanceMiles: Math.round(runningDistanceMiles),
-    runningTravelTimeMinutes: Number(runningTravelTimeMinutes.toFixed(2)),
-  };
+/** ETA zone coords for a route item key. */
+export function etaZoneCoords(
+  snapshot: Snapshot,
+  key: string,
+): { latitude: number | null; longitude: number | null } {
+  const item =
+    unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
+    routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
+  if (!item) return { latitude: null, longitude: null };
+  return coordsForRouteItem(snapshot, item);
 }
 
 /** Zero-padded, matching the per-stop lines on the current screen. */
@@ -408,8 +460,16 @@ export function formatHopTime(minutes: number): string {
 }
 
 export function eta(snapshot: Snapshot, bonusCode: string, now: Date): Date | null {
+  return etaForRouteItem(snapshot, `bonus:${bonusCode}`, now);
+}
+
+export function etaForRouteItem(
+  snapshot: Snapshot,
+  key: string,
+  now: Date,
+): Date | null {
   const window = legWindow(snapshot, now);
-  const route = stopRoute(snapshot, bonusCode);
+  const route = routeItemDetail(snapshot, key);
   if (!window || !route) return null;
   const refTime = new Date(window.referenceTime);
   return new Date(refTime.getTime() + route.runningTravelTimeMinutes * 60 * 1000);

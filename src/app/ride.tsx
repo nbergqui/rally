@@ -3,17 +3,24 @@
 import { useEffect, useRef, useState } from "react";
 import {
   fetchHops,
+  persistDeleteStop,
   persistInclude,
   persistLastKnownPosition,
-  persistLayover,
   persistOrdinals,
+  persistReplaceStopsForLeg,
+  persistStopDwell,
+  persistStopOrdinals,
+  persistStopVisited,
   persistVisited,
 } from "../lib/actions";
 import {
   eta,
+  etaForRouteItem,
+  etaZoneCoords,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
+  routeItemDetail,
   stopRoute,
   type Glance,
   type GpsMissingReason,
@@ -29,26 +36,36 @@ import {
 } from "../lib/last-position";
 import {
   availableOnLeg,
-  canMoveDown,
-  canMoveUp,
   includedOnLeg,
   mapsSearchUrl,
-  moveBonus,
   orderedLegs,
   plannedHopRequests,
   remainingHopRequests,
+  removeStop,
+  replaceStopsForActiveLeg,
   setActiveLeg,
   setInclude,
-  setLayover,
   setPlannedHops,
   setPosition,
   setRemainingHops,
+  setStopDwell,
+  setStopVisited,
   setVisited,
   wazeUrl,
   type Bonus,
+  type OpsStop,
   type Position,
   type Snapshot,
 } from "../lib/snapshot";
+import {
+  canMoveRouteItem,
+  DEFAULT_GAS_MILES_TO_EMPTY,
+  moveRouteItem,
+  recalculateOpsStops,
+  routeItemsOnLeg,
+  stopTypeLabel,
+  type RouteItem,
+} from "../lib/stops";
 import { formatEtaClock } from "../lib/timezone";
 
 function writeLegParam(leg: number) {
@@ -120,6 +137,7 @@ export function Ride({
     useState<GpsMissingReason>("unknown");
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
+  const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
   const revision = useRef(0);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -291,33 +309,31 @@ export function Ride({
     }
   }
 
-  async function onLayover(bonus: Bonus, layoverMinutes: number) {
-    const next = setLayover(snapshotRef.current, bonus.BonusCode, layoverMinutes);
-    publish(next);
-    try {
-      await persistLayover(bonus.BonusCode, next.bonuses.find((item) => item.BonusCode === bonus.BonusCode)?.LayoverMinutes ?? 0);
-      setSaveError(null);
-    } catch {
-      setSaveError("Not saved");
-    }
-  }
-
-  async function onMove(bonus: Bonus, direction: "up" | "down") {
+  async function onMove(item: RouteItem, direction: "up" | "down") {
     const previous = snapshotRef.current;
-    const next = moveBonus(previous, bonus.BonusCode, direction);
+    const next = moveRouteItem(previous, item.key, direction);
     if (next === previous) return;
     const rev = ++revision.current;
     publish(next);
-    const updates = includedOnLeg(next)
-      .filter((item) => {
+    const bonusUpdates = includedOnLeg(next)
+      .filter((bonus) => {
         const before = previous.bonuses.find(
-          (bonusBefore) => bonusBefore.BonusCode === item.BonusCode,
+          (bonusBefore) => bonusBefore.BonusCode === bonus.BonusCode,
         );
-        return before != null && before.Ordinal !== item.Ordinal;
+        return before != null && before.Ordinal !== bonus.Ordinal;
       })
-      .map((item) => ({ BonusCode: item.BonusCode, Ordinal: item.Ordinal }));
+      .map((bonus) => ({ BonusCode: bonus.BonusCode, Ordinal: bonus.Ordinal }));
+    const stopUpdates = next.stops
+      .filter((stop) => {
+        const before = previous.stops.find(
+          (stopBefore) => stopBefore.StopId === stop.StopId,
+        );
+        return before != null && before.Ordinal !== stop.Ordinal;
+      })
+      .map((stop) => ({ StopId: stop.StopId, Ordinal: stop.Ordinal }));
     try {
-      await persistOrdinals(updates);
+      if (bonusUpdates.length > 0) await persistOrdinals(bonusUpdates);
+      if (stopUpdates.length > 0) await persistStopOrdinals(stopUpdates);
     } catch {
       setSaveError("Not saved");
       return;
@@ -327,6 +343,92 @@ export function Ride({
       setSaveError(null);
     } catch {
       setSaveError("Drive times did not load");
+    }
+  }
+
+  async function onStopVisited(stop: OpsStop, visited: boolean) {
+    const rev = ++revision.current;
+    const next = setStopVisited(snapshotRef.current, stop.StopId, visited);
+    publish(next);
+    try {
+      await persistStopVisited(stop.StopId, visited);
+    } catch {
+      setSaveError("Not saved");
+      return;
+    }
+    try {
+      await refreshHops(next, rev, "remaining");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
+  async function onStopDwell(stop: OpsStop, dwellMinutes: number) {
+    const next = setStopDwell(snapshotRef.current, stop.StopId, dwellMinutes);
+    publish(next);
+    try {
+      await persistStopDwell(
+        stop.StopId,
+        next.stops.find((item) => item.StopId === stop.StopId)?.DwellMinutes ??
+          0,
+      );
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
+    }
+  }
+
+  async function onRemoveStop(stop: OpsStop) {
+    const rev = ++revision.current;
+    const next = removeStop(snapshotRef.current, stop.StopId);
+    publish(next);
+    try {
+      await persistDeleteStop(stop.StopId);
+    } catch {
+      setSaveError("Not saved");
+      return;
+    }
+    try {
+      await refreshHops(next, rev, "remaining");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
+  async function onRecalculateStops() {
+    const current = snapshotRef.current;
+    if (current.hops.length === 0 && includedOnLeg(current).length >= 2) {
+      setSaveError("Load drive times before recalculating stops");
+      return;
+    }
+    const planned = recalculateOpsStops(current, milesToEmpty);
+    const optimistic = replaceStopsForActiveLeg(
+      current,
+      planned.stops,
+      planned.bonusOrdinals,
+    );
+    const rev = ++revision.current;
+    publish(optimistic);
+    try {
+      const saved = await persistReplaceStopsForLeg({
+        leg: current.activeLeg,
+        stops: planned.stops.map(
+          ({ StopId: _id, ...rest }) => rest,
+        ),
+        bonusOrdinals: planned.bonusOrdinals,
+      });
+      const committed = replaceStopsForActiveLeg(
+        snapshotRef.current,
+        saved,
+        planned.bonusOrdinals,
+      );
+      publish(committed);
+      await refreshHops(committed, rev, "all");
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
     }
   }
 
@@ -351,7 +453,7 @@ export function Ride({
     gpsMissingReason,
     liveGps,
   });
-  const included = includedOnLeg(snapshot);
+  const routeItems = routeItemsOnLeg(snapshot);
   const available = availableOnLeg(snapshot);
 
   return (
@@ -367,22 +469,60 @@ export function Ride({
         liveGps={liveGps}
       />
 
-      <h2 className="mt-8 text-xl font-semibold">Included: {included.length}</h2>
-      {included.length === 0 ? (
+      <section className="mt-6 flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-base">
+          Miles to empty
+          <input
+            type="number"
+            min={1}
+            className="w-28 border border-neutral-400 px-2 py-2 text-lg"
+            value={milesToEmpty}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (!Number.isFinite(value)) return;
+              setMilesToEmpty(Math.max(1, Math.round(value)));
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="min-h-11 rounded bg-neutral-800 px-4 text-white"
+          onClick={() => void onRecalculateStops()}
+        >
+          Recalculate all
+        </button>
+      </section>
+
+      <h2 className="mt-8 text-xl font-semibold">
+        Included: {routeItems.length}
+      </h2>
+      {routeItems.length === 0 ? (
         <p className="mt-2">No included bonuses available.</p>
       ) : (
-        included.map((bonus) => (
-          <IncludedStop
-            key={bonus.BonusCode}
-            bonus={bonus}
-            snapshot={snapshot}
-            now={now}
-            onInclude={onInclude}
-            onVisited={onVisited}
-            onLayover={onLayover}
-            onMove={onMove}
-          />
-        ))
+        routeItems.map((item) =>
+          item.kind === "bonus" ? (
+            <IncludedBonus
+              key={item.key}
+              item={item}
+              snapshot={snapshot}
+              now={now}
+              onInclude={onInclude}
+              onVisited={onVisited}
+              onMove={onMove}
+            />
+          ) : (
+            <IncludedOpsStop
+              key={item.key}
+              item={item}
+              snapshot={snapshot}
+              now={now}
+              onVisited={onStopVisited}
+              onDwell={onStopDwell}
+              onRemove={onRemoveStop}
+              onMove={onMove}
+            />
+          ),
+        )
       )}
 
       <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
@@ -596,12 +736,30 @@ function NextStop({
   gpsMissingReason: GpsMissingReason;
   liveGps: boolean;
 }) {
-  const stop = glance(snapshot, now, { gpsMissingReason, liveGps })?.nextStop;
-  if (!stop) {
+  const item = glance(snapshot, now, { gpsMissingReason, liveGps })?.nextStop;
+  if (!item) {
     return <p className="mt-6 text-2xl">No stops left</p>;
   }
-  const route = stopRoute(snapshot, stop.BonusCode);
-  const arrival = eta(snapshot, stop.BonusCode, now);
+  const route = routeItemDetail(snapshot, item.key);
+  const arrival = etaForRouteItem(snapshot, item.key, now);
+  const zone = etaZoneCoords(snapshot, item.key);
+  if (item.kind === "stop") {
+    const stop = item.stop;
+    return (
+      <section className="mt-6 rounded border border-neutral-300 p-3">
+        <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
+        <p className="text-3xl font-semibold leading-tight">
+          {stopTypeLabel(stop.StopType)} | {stop.DwellMinutes} min
+        </p>
+        {arrival ? (
+          <p className="mt-1 text-xl">
+            ETA {formatEtaClock(arrival, zone)}
+          </p>
+        ) : null}
+      </section>
+    );
+  }
+  const stop = item.bonus;
   return (
     <section className="mt-6 rounded border border-neutral-300 p-3">
       <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
@@ -609,7 +767,7 @@ function NextStop({
         {stop.BonusCode} | {stop.BonusName}
       </p>
       <p className="mt-1 text-xl">
-        {stop.Points}p | {stop.LayoverMinutes} min
+        {stop.Points}p
         {route
           ? ` | ${formatHopTime(route.travelTimeMinutes)}, ${route.distanceMiles}m`
           : ""}
@@ -627,36 +785,30 @@ function NextStop({
   );
 }
 
-function IncludedStop({
-  bonus,
+function IncludedBonus({
+  item,
   snapshot,
   now,
   onInclude,
   onVisited,
-  onLayover,
   onMove,
 }: {
-  bonus: Bonus;
+  item: Extract<RouteItem, { kind: "bonus" }>;
   snapshot: Snapshot;
   now: Date;
   onInclude: (bonus: Bonus, include: boolean) => void;
   onVisited: (bonus: Bonus, visited: boolean) => void;
-  onLayover: (bonus: Bonus, minutes: number) => void;
-  onMove: (bonus: Bonus, direction: "up" | "down") => void;
+  onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
+  const bonus = item.bonus;
   const route = stopRoute(snapshot, bonus.BonusCode);
   const arrival = eta(snapshot, bonus.BonusCode, now);
-  const layoverNeedsAttention =
-    bonus.LayoverMinutes !== 0 && bonus.LayoverMinutes !== 10;
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
         className={`cursor-pointer py-3 text-lg ${bonus.Visited ? "bg-green-600 px-2 text-white" : ""}`}
       >
-        {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p |{" "}
-        <span className={layoverNeedsAttention && !bonus.Visited ? "text-red-600" : ""}>
-          {bonus.LayoverMinutes}
-        </span>
+        {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
       </summary>
       <div className="py-3 text-lg">
         <p>
@@ -681,40 +833,27 @@ function IncludedStop({
                 })
               : ""}
             <br />
-            From previous: {formatHopTime(route.travelTimeMinutes)}, {route.distanceMiles}m
+            From previous: {formatHopTime(route.travelTimeMinutes)},{" "}
+            {route.distanceMiles}m
             <br />
             Running total: {formatHopTime(route.runningTravelTimeMinutes)},{" "}
             {route.runningDistanceMiles}m
           </p>
         ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2">
-            Layover
-            <input
-              type="number"
-              min={0}
-              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
-              value={bonus.LayoverMinutes}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (!Number.isFinite(value)) return;
-                onLayover(bonus, value);
-              }}
-            />
-          </label>
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
-            disabled={!canMoveUp(snapshot, bonus.BonusCode)}
-            onClick={() => onMove(bonus, "up")}
+            disabled={!canMoveRouteItem(snapshot, item.key, "up")}
+            onClick={() => onMove(item, "up")}
           >
             Up
           </button>
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
-            disabled={!canMoveDown(snapshot, bonus.BonusCode)}
-            onClick={() => onMove(bonus, "down")}
+            disabled={!canMoveRouteItem(snapshot, item.key, "down")}
+            onClick={() => onMove(item, "down")}
           >
             Down
           </button>
@@ -726,6 +865,96 @@ function IncludedStop({
             />
             Include
           </label>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function IncludedOpsStop({
+  item,
+  snapshot,
+  now,
+  onVisited,
+  onDwell,
+  onRemove,
+  onMove,
+}: {
+  item: Extract<RouteItem, { kind: "stop" }>;
+  snapshot: Snapshot;
+  now: Date;
+  onVisited: (stop: OpsStop, visited: boolean) => void;
+  onDwell: (stop: OpsStop, minutes: number) => void;
+  onRemove: (stop: OpsStop) => void;
+  onMove: (item: RouteItem, direction: "up" | "down") => void;
+}) {
+  const stop = item.stop;
+  const route = routeItemDetail(snapshot, item.key);
+  const arrival = etaForRouteItem(snapshot, item.key, now);
+  const zone = etaZoneCoords(snapshot, item.key);
+  return (
+    <details className="border-b border-neutral-300 py-1">
+      <summary
+        className={`cursor-pointer py-3 text-lg ${stop.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+      >
+        {stopTypeLabel(stop.StopType)} | {stop.DwellMinutes} min
+      </summary>
+      <div className="py-3 text-lg">
+        <p>Time placeholder — no location or distance.</p>
+        <label className="mt-4 flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            checked={stop.Visited}
+            onChange={(event) => onVisited(stop, event.target.checked)}
+          />
+          Visited
+        </label>
+        {route ? (
+          <p className="mt-4">
+            ETA: {arrival ? formatEtaClock(arrival, zone) : ""}
+            <br />
+            Running total: {formatHopTime(route.runningTravelTimeMinutes)},{" "}
+            {route.runningDistanceMiles}m
+          </p>
+        ) : null}
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2">
+            Dwell
+            <input
+              type="number"
+              min={0}
+              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+              value={stop.DwellMinutes}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (!Number.isFinite(value)) return;
+                onDwell(stop, value);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
+            disabled={!canMoveRouteItem(snapshot, item.key, "up")}
+            onClick={() => onMove(item, "up")}
+          >
+            Up
+          </button>
+          <button
+            type="button"
+            className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
+            disabled={!canMoveRouteItem(snapshot, item.key, "down")}
+            onClick={() => onMove(item, "down")}
+          >
+            Down
+          </button>
+          <button
+            type="button"
+            className="min-h-11 border border-red-700 px-3 text-red-700"
+            onClick={() => onRemove(stop)}
+          >
+            Remove
+          </button>
         </div>
       </div>
     </details>

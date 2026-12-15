@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const CURRENT_LOCATION = "CURRENT_LOCATION";
 
+export const STOP_TYPES = ["gas", "meal", "rest"] as const;
+
 export const bonusSchema = z.object({
   BonusID: z.number().int(),
   BonusCode: z.string().min(1),
@@ -16,6 +18,16 @@ export const bonusSchema = z.object({
   Include: z.boolean(),
   Visited: z.boolean(),
   LayoverMinutes: z.number().int().min(0),
+});
+
+export const stopSchema = z.object({
+  StopId: z.number().int(),
+  Leg: z.number().int(),
+  StopType: z.enum(STOP_TYPES),
+  Ordinal: z.number().int(),
+  DwellMinutes: z.number().int().min(0),
+  Visited: z.boolean(),
+  ScheduledMinutes: z.number().int().min(0).max(24 * 60 - 1).nullable(),
 });
 
 export const legSchema = z.object({
@@ -39,6 +51,7 @@ export const positionSchema = z.object({
 
 export const snapshotSchema = z.object({
   bonuses: z.array(bonusSchema),
+  stops: z.array(stopSchema),
   legs: z.array(legSchema),
   activeLeg: z.number().int(),
   hops: z.array(hopSchema),
@@ -56,6 +69,8 @@ export const hopRequestSchema = z.object({
 });
 
 export type Bonus = z.infer<typeof bonusSchema>;
+export type OpsStop = z.infer<typeof stopSchema>;
+export type StopType = (typeof STOP_TYPES)[number];
 export type Leg = z.infer<typeof legSchema>;
 export type Hop = z.infer<typeof hopSchema>;
 export type Position = z.infer<typeof positionSchema>;
@@ -131,6 +146,74 @@ export function setActiveLeg(snapshot: Snapshot, activeLeg: number): Snapshot {
     hops: [],
     remainingHops: [],
   });
+}
+
+function replaceStop(
+  snapshot: Snapshot,
+  stopId: number,
+  update: (stop: OpsStop) => OpsStop,
+): Snapshot {
+  const index = snapshot.stops.findIndex((stop) => stop.StopId === stopId);
+  if (index === -1) {
+    throw new Error(`Stop not found: ${stopId}`);
+  }
+  const stops = snapshot.stops.slice();
+  stops[index] = update(stops[index]);
+  return parseSnapshot({ ...snapshot, stops });
+}
+
+export function setStopVisited(
+  snapshot: Snapshot,
+  stopId: number,
+  visited: boolean,
+): Snapshot {
+  return replaceStop(snapshot, stopId, (stop) => ({ ...stop, Visited: visited }));
+}
+
+export function setStopDwell(
+  snapshot: Snapshot,
+  stopId: number,
+  dwellMinutes: number,
+): Snapshot {
+  const minutes = Math.max(0, Math.round(dwellMinutes));
+  return replaceStop(snapshot, stopId, (stop) => ({
+    ...stop,
+    DwellMinutes: minutes,
+  }));
+}
+
+export function removeStop(snapshot: Snapshot, stopId: number): Snapshot {
+  return parseSnapshot({
+    ...snapshot,
+    stops: snapshot.stops.filter((stop) => stop.StopId !== stopId),
+  });
+}
+
+export function replaceStopsForActiveLeg(
+  snapshot: Snapshot,
+  stops: OpsStop[],
+  bonusOrdinals: { BonusCode: string; Ordinal: number }[],
+): Snapshot {
+  const otherLegs = snapshot.stops.filter(
+    (stop) => stop.Leg !== snapshot.activeLeg,
+  );
+  let next = parseSnapshot({
+    ...snapshot,
+    stops: [...otherLegs, ...stops],
+  });
+  if (bonusOrdinals.length > 0) {
+    next = setOrdinals(next, bonusOrdinals);
+  }
+  return next;
+}
+
+/** Used by route-item move helpers in stops.ts */
+export function applyStopOrdinal(
+  snapshot: Snapshot,
+  stopId: number,
+  ordinal: number,
+): Snapshot {
+  return replaceStop(snapshot, stopId, (stop) => ({ ...stop, Ordinal: ordinal }));
 }
 
 export function includedOnLeg(snapshot: Snapshot): Bonus[] {

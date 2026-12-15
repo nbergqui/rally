@@ -21,8 +21,9 @@ export async function loadSnapshot(
   preferredLeg: number | null = null,
 ): Promise<Snapshot> {
   const prisma = getPrisma();
-  const [bonuses, legs] = await Promise.all([
+  const [bonuses, stops, legs] = await Promise.all([
     prisma.rallyBonuses.findMany({ orderBy: [{ Leg: "asc" }, { Ordinal: "asc" }] }),
+    prisma.rallyStop.findMany({ orderBy: [{ Leg: "asc" }, { Ordinal: "asc" }] }),
     prisma.rallyLeg.findMany({ orderBy: { Leg: "asc" } }),
   ]);
 
@@ -54,6 +55,15 @@ export async function loadSnapshot(
       Include: bonus.Include,
       Visited: bonus.Visited,
       LayoverMinutes: bonus.LayoverMinutes,
+    })),
+    stops: stops.map((stop) => ({
+      StopId: stop.StopId,
+      Leg: stop.Leg,
+      StopType: stop.StopType,
+      Ordinal: stop.Ordinal,
+      DwellMinutes: stop.DwellMinutes,
+      Visited: stop.Visited,
+      ScheduledMinutes: stop.ScheduledMinutes,
     })),
     legs: legRows,
     activeLeg,

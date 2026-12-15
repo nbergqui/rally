@@ -47,6 +47,7 @@ function hop(
 function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
     bonuses: [],
+    stops: [],
     legs: [
       {
         LegId: 1,
@@ -163,7 +164,38 @@ describe("cushion", () => {
     const view = glance(visited, during);
     expect(view?.remainingPoints).toBe(250);
     expect(view?.totalPoints).toBe(350);
-    expect(view?.nextStop?.BonusCode).toBe("B");
+    expect(view?.nextStop?.kind).toBe("bonus");
+    if (view?.nextStop?.kind === "bonus") {
+      expect(view.nextStop.bonus.BonusCode).toBe("B");
+    }
+  });
+
+  it("adds unvisited ops-stop dwell into remaining and drops it when visited", () => {
+    const withStop = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 1, Points: 100, LayoverMinutes: 0 }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 5,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      position: { latitude: 40, longitude: -91 },
+      remainingHops: [hop("CURRENT_LOCATION", "A", 60, 40)],
+      hops: [],
+    });
+    expect(remainingMinutes(withStop)).toBe(70);
+    const visited = snapshot({
+      ...withStop,
+      stops: [{ ...withStop.stops[0], Visited: true }],
+    });
+    expect(remainingMinutes(visited)).toBe(60);
   });
 });
 
