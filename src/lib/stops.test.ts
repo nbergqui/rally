@@ -286,6 +286,91 @@ describe("recalculateOpsStops", () => {
     if (first.kind === "bonus") expect(first.bonus.BonusCode).toBe("START");
     if (last.kind === "bonus") expect(last.bonus.BonusCode).toBe("END");
   });
+
+  it("rebuilds gas but leaves a moved meal in place relative to bonuses", () => {
+    // Meal sits between START and MID (user moved it earlier than clock placement).
+    const withMeal = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "START", BonusID: 1, Ordinal: 10, Points: 0 }),
+        bonus({
+          BonusCode: "MID",
+          BonusID: 2,
+          Ordinal: 30,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+        bonus({
+          BonusCode: "END",
+          BonusID: 3,
+          Ordinal: 40,
+          Points: 0,
+          Latitude: 43,
+          Longitude: -89,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 99,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 20,
+          DwellMinutes: 55,
+          Visited: true,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+    });
+    const result = recalculateOpsStops(withMeal, 250);
+    const meal = result.stops.find((stop) => stop.StopType === "meal");
+    expect(meal).toMatchObject({
+      StopId: 99,
+      DwellMinutes: 55,
+      Visited: true,
+      ScheduledMinutes: 12 * 60,
+    });
+    const applied = {
+      ...withMeal,
+      stops: result.stops,
+      bonuses: withMeal.bonuses.map((b) => {
+        const update = result.bonusOrdinals.find(
+          (row) => row.BonusCode === b.BonusCode,
+        );
+        return update ? { ...b, Ordinal: update.Ordinal } : b;
+      }),
+    };
+    const labels = routeItemsOnLeg(applied).map((item) =>
+      item.kind === "bonus" ? item.bonus.BonusCode : item.stop.StopType,
+    );
+    const mealAt = labels.indexOf("meal");
+    const startAt = labels.indexOf("START");
+    const midAt = labels.indexOf("MID");
+    expect(mealAt).toBeGreaterThan(startAt);
+    expect(mealAt).toBeLessThan(midAt);
+  });
+
+  it("adds only missing meal/rest days without replacing existing ones", () => {
+    // One meal already present; leg spans multiple local days → fill the rest.
+    const withOneMeal = snapshot({
+      stops: [
+        {
+          StopId: 42,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 25,
+          DwellMinutes: 55,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+    });
+    const result = recalculateOpsStops(withOneMeal, 250);
+    const meals = result.stops.filter((stop) => stop.StopType === "meal");
+    expect(meals.length).toBeGreaterThan(1);
+    expect(meals.some((stop) => stop.StopId === 42 && stop.DwellMinutes === 55)).toBe(
+      true,
+    );
+    expect(result.stops.some((stop) => stop.StopType === "rest")).toBe(true);
+  });
 });
 
 describe("localDayTimeToUtc", () => {

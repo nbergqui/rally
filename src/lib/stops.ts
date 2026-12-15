@@ -357,6 +357,8 @@ type PlannedNode =
       dwellMinutes: number;
       scheduledMinutes: number | null;
       visited: boolean;
+      /** Keep DB id when recalculate preserves an existing meal/rest. */
+      stopId?: number;
     };
 
 /**
@@ -579,12 +581,12 @@ function packNodes(
       });
     } else {
       stops.push({
-        StopId: nextTempStopId(),
+        StopId: node.stopId ?? nextTempStopId(),
         Leg: activeLeg,
         StopType: node.stopType,
         Ordinal: ordinal,
         DwellMinutes: node.dwellMinutes,
-        Visited: false,
+        Visited: node.visited,
         ScheduledMinutes: node.scheduledMinutes,
       });
     }
@@ -593,85 +595,31 @@ function packNodes(
   return { stops, bonusOrdinals };
 }
 
-/**
- * Rebuild gas + meal + rest for the active leg from planned hops and the leg
- * window. Prior ops stops on the leg are replaced (recalculate is planning).
- *
- * Placement rules (also documented in the PR):
- * - Gas: from the rider's current location along the remaining route, the next
- *   gas uses `milesToEmpty`; every later gas uses the 250-mile default.
- *   Zero-distance nodes; never before start / after end.
- * - Meal/rest: one per local calendar day of the leg window at the default clock
- *   times; inserted after the last route node whose planned arrival (from leg
- *   start, hops + prior layovers/dwells) is at or before that instant; clamped
- *   after start and before end.
- * - Visit gives back planned dwell (visited stops leave remaining math), not
- *   wall-clock actual.
- */
-export function recalculateOpsStops(
-  snapshot: Snapshot,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
-): RecalculateStopsResult {
-  const bonuses = includedOnLeg(snapshot);
-  const miles = Math.max(1, Math.round(milesToEmpty));
-  let nodes = placeGasAlongBonuses(
-    bonuses,
-    snapshot.hops,
-    miles,
-    DEFAULT_GAS_MILES_TO_EMPTY,
-    snapshot.remainingHops,
-    unvisitedIncluded(snapshot),
-  );
-
-  const leg = activeLegRecord(snapshot);
-  if (leg?.StartTime && leg.CheckpointTime && bonuses.length >= 2) {
-    const startBonus = bonuses[0];
-    const timeZone = resolveEtaTimeZone({
-      latitude: startBonus.Latitude,
-      longitude: startBonus.Longitude,
-    });
-    const referenceTime = new Date(leg.StartTime);
-    const days = legLocalDays(leg.StartTime, leg.CheckpointTime, timeZone);
-    for (const day of days) {
-      const mealAt = localDayTimeToUtc(
-        day,
-        DEFAULT_MEAL_SCHEDULED_MINUTES,
-        timeZone,
-      );
-      nodes = insertClockStop(
-        nodes,
-        snapshot.hops,
-        referenceTime,
-        mealAt,
-        "meal",
-        DEFAULT_MEAL_DWELL_MINUTES,
-        DEFAULT_MEAL_SCHEDULED_MINUTES,
-      );
-      const restAt = localDayTimeToUtc(
-        day,
-        DEFAULT_REST_SCHEDULED_MINUTES,
-        timeZone,
-      );
-      nodes = insertClockStop(
-        nodes,
-        snapshot.hops,
-        referenceTime,
-        restAt,
-        "rest",
-        DEFAULT_REST_DWELL_MINUTES,
-        DEFAULT_REST_SCHEDULED_MINUTES,
-      );
+/** New gas stops that sit after each bonus in a placeGasAlongBonuses result. */
+function gasesAfterBonusCode(
+  gasNodes: PlannedNode[],
+): Map<string, PlannedNode[]> {
+  const map = new Map<string, PlannedNode[]>();
+  let current: string | null = null;
+  for (const node of gasNodes) {
+    if (node.kind === "bonus") {
+      current = node.bonus.BonusCode;
+      if (!map.has(current)) map.set(current, []);
+    } else if (current) {
+      map.get(current)!.push(node);
     }
   }
-
-  return packNodes(nodes, snapshot.activeLeg);
+  return map;
 }
 
-/** Gas-only rebuild; keeps existing meal/rest stops and re-packs ordinals. */
-export function recalculateGasStops(
+/**
+ * Rebuild gas onto the current bonus + meal/rest order. Existing meal/rest
+ * stay where they are relative to bonuses; only gas nodes are replaced.
+ */
+function rebuildGasPreservingClockStopsWithMiles(
   snapshot: Snapshot,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
-): RecalculateStopsResult {
+  milesToEmpty: number,
+): PlannedNode[] {
   const bonuses = includedOnLeg(snapshot);
   const miles = Math.max(1, Math.round(milesToEmpty));
   const gasNodes = placeGasAlongBonuses(
@@ -682,83 +630,125 @@ export function recalculateGasStops(
     snapshot.remainingHops,
     unvisitedIncluded(snapshot),
   );
-  const kept = stopsOnLeg(snapshot).filter(
-    (stop) => stop.StopType === "meal" || stop.StopType === "rest",
+  const gasesAfter = gasesAfterBonusCode(gasNodes);
+  const preserved = routeItemsOnLeg(snapshot).filter(
+    (item) =>
+      item.kind === "bonus" ||
+      (item.kind === "stop" && item.stop.StopType !== "gas"),
   );
 
-  type MergeItem =
-    | { kind: "bonus"; bonus: Bonus }
-    | { kind: "gas" }
-    | { kind: "kept"; stop: OpsStop };
-
-  const withKept: MergeItem[] = gasNodes.map((node) =>
-    node.kind === "bonus"
-      ? { kind: "bonus", bonus: node.bonus }
-      : { kind: "gas" },
-  );
-
-  for (const stop of [...kept].sort((a, b) => a.Ordinal - b.Ordinal)) {
-    const priorBonuses = includedOnLeg(snapshot).filter(
-      (bonus) => bonus.Ordinal < stop.Ordinal,
-    );
-    const anchor = priorBonuses[priorBonuses.length - 1];
-    let insertAt = 0;
-    if (anchor) {
-      const idx = withKept.findIndex(
-        (item) =>
-          item.kind === "bonus" && item.bonus.BonusCode === anchor.BonusCode,
-      );
-      insertAt = idx >= 0 ? idx : 0;
-    }
-    const lastBonusIdx = (() => {
-      for (let i = withKept.length - 1; i >= 0; i--) {
-        if (withKept[i].kind === "bonus") return i;
+  const nodes: PlannedNode[] = [];
+  for (const item of preserved) {
+    if (item.kind === "bonus") {
+      nodes.push({ kind: "bonus", bonus: item.bonus });
+      for (const gas of gasesAfter.get(item.bonus.BonusCode) ?? []) {
+        nodes.push(gas);
       }
-      return withKept.length - 1;
-    })();
-    insertAt = Math.max(0, Math.min(insertAt, lastBonusIdx - 1));
-    withKept.splice(insertAt + 1, 0, { kind: "kept", stop });
+      gasesAfter.set(item.bonus.BonusCode, []);
+    } else {
+      nodes.push({
+        kind: "stop",
+        stopType: item.stop.StopType,
+        dwellMinutes: item.stop.DwellMinutes,
+        scheduledMinutes: item.stop.ScheduledMinutes,
+        visited: item.stop.Visited,
+        stopId: item.stop.StopId,
+      });
+    }
   }
 
-  const nodes: PlannedNode[] = withKept.map((item) => {
-    if (item.kind === "bonus") return { kind: "bonus", bonus: item.bonus };
-    if (item.kind === "gas") {
-      return {
-        kind: "stop",
-        stopType: "gas",
-        dwellMinutes: DEFAULT_GAS_DWELL_MINUTES,
-        scheduledMinutes: null,
-        visited: false,
-      };
-    }
-    return {
-      kind: "stop",
-      stopType: item.stop.StopType,
-      dwellMinutes: item.stop.DwellMinutes,
-      scheduledMinutes: item.stop.ScheduledMinutes,
-      visited: item.stop.Visited,
-    };
-  });
+  // Bonuses present in the gas plan but missing from preserved (shouldn't
+  // happen for included bonuses) still need any trailing gases dropped.
+  return nodes;
+}
 
-  // Preserve visited meal/rest StopIds when packing.
-  const packed = packNodes(nodes, snapshot.activeLeg);
-  let keptIndex = 0;
-  const stops = packed.stops.map((stop) => {
-    if (stop.StopType === "meal" || stop.StopType === "rest") {
-      const previous = kept[keptIndex++];
-      if (previous) {
-        return {
-          ...stop,
-          StopId: previous.StopId,
-          Visited: previous.Visited,
-          DwellMinutes: previous.DwellMinutes,
-          ScheduledMinutes: previous.ScheduledMinutes,
-        };
-      }
-    }
-    return stop;
+/**
+ * For each local calendar day of the leg window, insert a meal/rest only when
+ * fewer existing stops of that type remain than days (existing ones are never
+ * moved or replaced).
+ */
+function insertMissingMealAndRest(
+  nodes: PlannedNode[],
+  snapshot: Snapshot,
+): PlannedNode[] {
+  const bonuses = includedOnLeg(snapshot);
+  const leg = activeLegRecord(snapshot);
+  if (!leg?.StartTime || !leg.CheckpointTime || bonuses.length < 2) {
+    return nodes;
+  }
+
+  const startBonus = bonuses[0];
+  const timeZone = resolveEtaTimeZone({
+    latitude: startBonus.Latitude,
+    longitude: startBonus.Longitude,
   });
-  return { stops, bonusOrdinals: packed.bonusOrdinals };
+  const referenceTime = new Date(leg.StartTime);
+  const days = legLocalDays(leg.StartTime, leg.CheckpointTime, timeZone);
+
+  const existingMeals = nodes.filter(
+    (node) => node.kind === "stop" && node.stopType === "meal",
+  ).length;
+  const existingRests = nodes.filter(
+    (node) => node.kind === "stop" && node.stopType === "rest",
+  ).length;
+
+  let next = nodes;
+  for (const day of days.slice(existingMeals)) {
+    const mealAt = localDayTimeToUtc(
+      day,
+      DEFAULT_MEAL_SCHEDULED_MINUTES,
+      timeZone,
+    );
+    next = insertClockStop(
+      next,
+      snapshot.hops,
+      referenceTime,
+      mealAt,
+      "meal",
+      DEFAULT_MEAL_DWELL_MINUTES,
+      DEFAULT_MEAL_SCHEDULED_MINUTES,
+    );
+  }
+  for (const day of days.slice(existingRests)) {
+    const restAt = localDayTimeToUtc(
+      day,
+      DEFAULT_REST_SCHEDULED_MINUTES,
+      timeZone,
+    );
+    next = insertClockStop(
+      next,
+      snapshot.hops,
+      referenceTime,
+      restAt,
+      "rest",
+      DEFAULT_REST_DWELL_MINUTES,
+      DEFAULT_REST_SCHEDULED_MINUTES,
+    );
+  }
+  return next;
+}
+
+/**
+ * Recalculate all (UI button): always rebuild gas; keep existing meal/rest in
+ * their Included-list positions; only add meal/rest when a leg calendar day
+ * is still missing one.
+ */
+export function recalculateOpsStops(
+  snapshot: Snapshot,
+  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+): RecalculateStopsResult {
+  let nodes = rebuildGasPreservingClockStopsWithMiles(snapshot, milesToEmpty);
+  nodes = insertMissingMealAndRest(nodes, snapshot);
+  return packNodes(nodes, snapshot.activeLeg);
+}
+
+/** Gas-only rebuild; keeps existing meal/rest and does not add missing ones. */
+export function recalculateGasStops(
+  snapshot: Snapshot,
+  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+): RecalculateStopsResult {
+  const nodes = rebuildGasPreservingClockStopsWithMiles(snapshot, milesToEmpty);
+  return packNodes(nodes, snapshot.activeLeg);
 }
 
 export function canMoveRouteItem(
