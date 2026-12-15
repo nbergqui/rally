@@ -22,8 +22,10 @@ import {
   includedOnLeg,
   mapsSearchUrl,
   moveBonus,
+  orderedLegs,
   plannedHopRequests,
   remainingHopRequests,
+  setActiveLeg,
   setInclude,
   setLayover,
   setPlannedHops,
@@ -34,6 +36,12 @@ import {
   type Bonus,
   type Snapshot,
 } from "../lib/snapshot";
+
+function writeLegParam(leg: number) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("leg", String(leg));
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
 
 const checklist = [
   {
@@ -246,6 +254,22 @@ export function Ride({ initial }: { initial: Snapshot }) {
     }
   }
 
+  async function onSwitchLeg(legNumber: number) {
+    if (legNumber === snapshotRef.current.activeLeg) return;
+    const rev = ++revision.current;
+    const next = setActiveLeg(snapshotRef.current, legNumber);
+    if (next === snapshotRef.current) return;
+    publish(next);
+    setFiguresReady(false);
+    writeLegParam(legNumber);
+    try {
+      await refreshHops(next, rev, "all");
+      setSaveError(null);
+    } catch {
+      setSaveError("Drive times did not load");
+    }
+  }
+
   const view = glance(snapshot, now);
   const included = includedOnLeg(snapshot);
   const available = availableOnLeg(snapshot);
@@ -344,7 +368,65 @@ export function Ride({ initial }: { initial: Snapshot }) {
           </div>
         ))}
       </section>
+
+      <LegPicker
+        snapshot={snapshot}
+        onSwitchLeg={onSwitchLeg}
+      />
     </main>
+  );
+}
+
+/** Collapsed + confirm — legs are not switched while riding. */
+function LegPicker({
+  snapshot,
+  onSwitchLeg,
+}: {
+  snapshot: Snapshot;
+  onSwitchLeg: (leg: number) => void;
+}) {
+  const legs = orderedLegs(snapshot);
+  const [draft, setDraft] = useState(snapshot.activeLeg);
+
+  useEffect(() => {
+    setDraft(snapshot.activeLeg);
+  }, [snapshot.activeLeg]);
+
+  if (legs.length === 0) return null;
+
+  const canSwitch = draft !== snapshot.activeLeg;
+
+  return (
+    <details className="mt-12 border-t border-neutral-300 pt-4 text-neutral-600">
+      <summary className="cursor-pointer py-2 text-sm">Change leg</summary>
+      <div className="mt-2 space-y-3 pb-4">
+        <p className="text-sm">
+          For setup only. Switching reloads the glance and hops for that leg.
+        </p>
+        <label className="flex flex-col gap-2 text-base">
+          Leg
+          <select
+            className="min-h-11 border border-neutral-400 bg-white px-2 text-lg text-neutral-900"
+            value={draft}
+            onChange={(event) => setDraft(Number(event.target.value))}
+          >
+            {legs.map((leg) => (
+              <option key={leg.Leg} value={leg.Leg}>
+                {leg.Leg}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="min-h-11 border border-neutral-400 px-4 text-lg text-neutral-900 disabled:opacity-40"
+          disabled={!canSwitch}
+          onClick={() => onSwitchLeg(draft)}
+        >
+          Switch to leg {draft}
+        </button>
+      </div>
+    </details>
   );
 }
 

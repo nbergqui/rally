@@ -1,6 +1,10 @@
 import "server-only";
 
-import { ACTIVE_LEG, snapshotSchema, type Snapshot } from "./snapshot";
+import {
+  chooseDefaultActiveLeg,
+  snapshotSchema,
+  type Snapshot,
+} from "./snapshot";
 import { getPrisma } from "./db";
 
 function decimalToNumber(value: { toNumber(): number } | number | null): number | null {
@@ -13,12 +17,27 @@ function dateToIso(value: Date | null): string | null {
   return value ? value.toISOString() : null;
 }
 
-export async function loadSnapshot(): Promise<Snapshot> {
+export async function loadSnapshot(
+  preferredLeg: number | null = null,
+): Promise<Snapshot> {
   const prisma = getPrisma();
   const [bonuses, legs] = await Promise.all([
     prisma.rallyBonuses.findMany({ orderBy: [{ Leg: "asc" }, { Ordinal: "asc" }] }),
     prisma.rallyLeg.findMany({ orderBy: { Leg: "asc" } }),
   ]);
+
+  const legRows = legs.map((leg) => ({
+    LegId: leg.LegId,
+    Leg: leg.Leg,
+    StartTime: dateToIso(leg.StartTime),
+    CheckpointTime: dateToIso(leg.CheckpointTime),
+  }));
+
+  const defaultLeg = chooseDefaultActiveLeg(legRows, new Date());
+  const activeLeg =
+    preferredLeg != null && legRows.some((leg) => leg.Leg === preferredLeg)
+      ? preferredLeg
+      : (defaultLeg ?? 0);
 
   return snapshotSchema.parse({
     bonuses: bonuses.map((bonus) => ({
@@ -36,13 +55,8 @@ export async function loadSnapshot(): Promise<Snapshot> {
       Visited: bonus.Visited,
       LayoverMinutes: bonus.LayoverMinutes,
     })),
-    legs: legs.map((leg) => ({
-      LegId: leg.LegId,
-      Leg: leg.Leg,
-      StartTime: dateToIso(leg.StartTime),
-      CheckpointTime: dateToIso(leg.CheckpointTime),
-    })),
-    activeLeg: ACTIVE_LEG,
+    legs: legRows,
+    activeLeg,
     hops: [],
     position: null,
     remainingHops: [],
