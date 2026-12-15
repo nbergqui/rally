@@ -19,6 +19,11 @@ import {
   type GpsMissingReason,
 } from "../lib/cushion";
 import {
+  readLocalLastLeg,
+  resolvePreferredLeg,
+  writeLocalLastLeg,
+} from "../lib/last-leg";
+import {
   readLocalLastPosition,
   writeLocalLastPosition,
 } from "../lib/last-position";
@@ -50,6 +55,13 @@ function writeLegParam(leg: number) {
   const url = new URL(window.location.href);
   url.searchParams.set("leg", String(leg));
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function readQueryLeg(): number | null {
+  const raw = new URL(window.location.href).searchParams.get("leg");
+  if (raw == null || raw === "") return null;
+  const leg = Number(raw);
+  return Number.isInteger(leg) ? leg : null;
 }
 
 const checklist = [
@@ -120,6 +132,30 @@ export function Ride({
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
+  }, []);
+
+  // Restore remembered leg before the hops effect so the first hop fetch
+  // uses the resolved leg. Explicit ?leg= wins; empty/invalid storage keeps
+  // the server default. Does not change the deliberate Change-leg UI.
+  useEffect(() => {
+    const queryLeg = readQueryLeg();
+    const availableLegs = snapshotRef.current.legs.map((leg) => leg.Leg);
+    const preferred = resolvePreferredLeg({
+      queryLeg,
+      storedLeg: readLocalLastLeg(),
+      availableLegs,
+    });
+    if (preferred == null) return;
+
+    writeLocalLastLeg(preferred);
+    if (preferred === snapshotRef.current.activeLeg) {
+      if (queryLeg == null) writeLegParam(preferred);
+      return;
+    }
+    if (queryLeg != null) return;
+
+    publish(setActiveLeg(snapshotRef.current, preferred));
+    writeLegParam(preferred);
   }, []);
 
   useEffect(() => {
@@ -302,6 +338,7 @@ export function Ride({
     publish(next);
     setFiguresReady(false);
     writeLegParam(legNumber);
+    writeLocalLastLeg(legNumber);
     try {
       await refreshHops(next, rev, "all");
       setSaveError(null);
