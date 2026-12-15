@@ -15,6 +15,7 @@ import {
 } from "../lib/actions";
 import {
   eta,
+  etaForRouteItem,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
@@ -63,14 +64,15 @@ import {
 } from "../lib/snapshot";
 import {
   canMoveRouteItem,
+  coordsForRouteItem,
   DEFAULT_GAS_MILES_TO_EMPTY,
   moveRouteItem,
+  opsStopTitle,
   recalculateOpsStops,
   routeItemsOnLeg,
-  stopTypeLabel,
   type RouteItem,
 } from "../lib/stops";
-import { formatEtaClock } from "../lib/timezone";
+import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
 
 function writeLegParam(leg: number) {
   const url = new URL(window.location.href);
@@ -548,6 +550,7 @@ export function Ride({
               key={item.key}
               item={item}
               snapshot={snapshot}
+              now={now}
               onVisited={onStopVisited}
               onDwell={onStopDwell}
               onRemove={onRemoveStop}
@@ -897,6 +900,7 @@ function IncludedBonus({
 function IncludedOpsStop({
   item,
   snapshot,
+  now,
   onVisited,
   onDwell,
   onRemove,
@@ -904,18 +908,31 @@ function IncludedOpsStop({
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
   snapshot: Snapshot;
+  now: Date;
   onVisited: (stop: OpsStop, visited: boolean) => void;
   onDwell: (stop: OpsStop, minutes: number) => void;
   onRemove: (stop: OpsStop) => void;
   onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
   const stop = item.stop;
+  const arrival =
+    stop.StopType === "meal" ? etaForRouteItem(snapshot, item.key, now) : null;
+  const coords =
+    stop.StopType === "meal" ? coordsForRouteItem(snapshot, item) : null;
+  const timeZone =
+    coords != null
+      ? resolveEtaTimeZone({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        })
+      : null;
+  const title = opsStopTitle(stop, { arrival, timeZone });
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
         className={`cursor-pointer py-3 text-lg ${stop.Visited ? "bg-green-600 px-2 text-white" : ""}`}
       >
-        {stopTypeLabel(stop.StopType)} | {stop.DwellMinutes} min
+        {title} | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
         <label className="flex min-h-11 items-center gap-3">
@@ -926,6 +943,15 @@ function IncludedOpsStop({
           />
           Visited
         </label>
+        {arrival && coords ? (
+          <p className="mt-4">
+            ETA:{" "}
+            {formatEtaClock(arrival, {
+              latitude: coords.latitude,
+              longitude: coords.longitude,
+            })}
+          </p>
+        ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2">
             Dwell

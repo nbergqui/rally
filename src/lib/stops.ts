@@ -103,6 +103,88 @@ export function stopTypeLabel(type: StopType): string {
   }
 }
 
+export type MealPeriod = "Breakfast" | "Lunch" | "Dinner";
+
+/**
+ * Local-time meal window (minutes from midnight).
+ * Breakfast 02:00–10:00, Lunch 10:00–16:00, Dinner 16:00–02:00 (wraps midnight).
+ */
+export function mealPeriodFromLocalMinutes(totalMinutes: number): MealPeriod {
+  const m = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  if (m >= 2 * 60 && m < 10 * 60) return "Breakfast";
+  if (m >= 10 * 60 && m < 16 * 60) return "Lunch";
+  return "Dinner";
+}
+
+export function mealPeriodFromDate(date: Date, timeZone: string): MealPeriod {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 12);
+  const minute = Number(
+    parts.find((part) => part.type === "minute")?.value ?? 0,
+  );
+  const normalizedHour = hour === 24 ? 0 : hour;
+  return mealPeriodFromLocalMinutes(normalizedHour * 60 + minute);
+}
+
+/** Title for an ops stop; meals include Breakfast/Lunch/Dinner. */
+export function opsStopTitle(
+  stop: OpsStop,
+  options: { arrival?: Date | null; timeZone?: string | null } = {},
+): string {
+  if (stop.StopType !== "meal") return stopTypeLabel(stop.StopType);
+  let period: MealPeriod = "Lunch";
+  if (options.arrival && options.timeZone) {
+    period = mealPeriodFromDate(options.arrival, options.timeZone);
+  } else if (stop.ScheduledMinutes != null) {
+    period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
+  }
+  return `Meal - ${period}`;
+}
+
+/** Nearest included bonuses before/after a route item (skips gas/rest). */
+export function flankingBonuses(
+  snapshot: Snapshot,
+  itemKey: string,
+): { prev: Bonus | null; next: Bonus | null } {
+  const items = routeItemsOnLeg(snapshot);
+  const index = items.findIndex((entry) => entry.key === itemKey);
+  if (index < 0) return { prev: null, next: null };
+  let prev: Bonus | null = null;
+  let next: Bonus | null = null;
+  for (let i = index - 1; i >= 0; i--) {
+    const entry = items[i];
+    if (entry.kind === "bonus") {
+      prev = entry.bonus;
+      break;
+    }
+  }
+  for (let i = index + 1; i < items.length; i++) {
+    const entry = items[i];
+    if (entry.kind === "bonus") {
+      next = entry.bonus;
+      break;
+    }
+  }
+  return { prev, next };
+}
+
+/** Geographic midpoint of two bonuses (for meal ETA zone). */
+export function midpointCoords(
+  a: Bonus,
+  b: Bonus,
+): { latitude: number; longitude: number } | null {
+  if (!hasCoordinates(a) || !hasCoordinates(b)) return null;
+  return {
+    latitude: (a.Latitude! + b.Latitude!) / 2,
+    longitude: (a.Longitude! + b.Longitude!) / 2,
+  };
+}
+
 /** Coordinates for ETA zone: nearest earlier bonus with coords, else later. */
 export function coordsForRouteItem(
   snapshot: Snapshot,
@@ -110,6 +192,13 @@ export function coordsForRouteItem(
 ): { latitude: number | null; longitude: number | null } {
   if (item.kind === "bonus") {
     return { latitude: item.bonus.Latitude, longitude: item.bonus.Longitude };
+  }
+  if (item.stop.StopType === "meal") {
+    const { prev, next } = flankingBonuses(snapshot, item.key);
+    if (prev && next) {
+      const mid = midpointCoords(prev, next);
+      if (mid) return mid;
+    }
   }
   const items = routeItemsOnLeg(snapshot);
   const index = items.findIndex((entry) => entry.key === item.key);

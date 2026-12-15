@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cushionLabel,
   eta,
+  etaForRouteItem,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
@@ -13,6 +14,7 @@ import {
   totalMinutes,
 } from "./cushion";
 import { type Bonus, type Hop, type Snapshot } from "./snapshot";
+import { stopKey } from "./stops";
 
 const LEG = 3;
 
@@ -300,6 +302,72 @@ describe("stop detail", () => {
 
   it("pads hop times", () => {
     expect(formatHopTime(5)).toBe("00h 05m");
+  });
+});
+
+describe("meal halfway ETA", () => {
+  it("is halfway along the prev→next bonus hop, skipping gas/rest neighbors", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 30,
+          LayoverMinutes: 10,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+        bonus({
+          BonusCode: "C",
+          BonusID: 3,
+          Ordinal: 50,
+          LayoverMinutes: 0,
+          Points: 0,
+          Latitude: 44,
+          Longitude: -88,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 40,
+          DwellMinutes: 30,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      // Hop into A so the first bonus has a route; B/C follow.
+      hops: [
+        hop("START_PAD", "A", 0, 0),
+        hop("A", "B", 60, 100),
+        hop("B", "C", 60, 100),
+      ],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    // A at start, gas dwell 10, hop A→B 60 → B at 16:10Z; + layover 10 + half of B→C (30)
+    const prev = eta(ride, "B", now);
+    expect(prev?.toISOString()).toBe("2026-12-08T16:10:00.000Z");
+    const mealEta = etaForRouteItem(ride, stopKey(2), now);
+    expect(mealEta?.toISOString()).toBe("2026-12-08T16:50:00.000Z");
   });
 });
 

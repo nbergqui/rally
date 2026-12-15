@@ -1,17 +1,24 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { type Bonus, type Hop, type Snapshot } from "./snapshot";
 import {
+  coordsForRouteItem,
   DEFAULT_GAS_DWELL_MINUTES,
   DEFAULT_MEAL_DWELL_MINUTES,
   DEFAULT_REST_DWELL_MINUTES,
+  flankingBonuses,
   insertClockStop,
   legLocalDays,
   localDayTimeToUtc,
+  mealPeriodFromDate,
+  mealPeriodFromLocalMinutes,
+  opsStopTitle,
   placeGasAlongBonuses,
   recalculateOpsStops,
   resetTempStopIdsForTests,
   routeItemsOnLeg,
+  stopKey,
 } from "./stops";
+import type { OpsStop } from "./snapshot";
 
 const LEG = 3;
 
@@ -284,5 +291,124 @@ describe("localDayTimeToUtc", () => {
     const instant = localDayTimeToUtc("2026-12-08", 12 * 60, "America/Chicago");
     // 12:00 CT in December is UTC-6 → 18:00Z
     expect(instant.toISOString()).toBe("2026-12-08T18:00:00.000Z");
+  });
+});
+
+describe("meal period and title", () => {
+  it("maps local minutes to Breakfast / Lunch / Dinner windows", () => {
+    expect(mealPeriodFromLocalMinutes(2 * 60)).toBe("Breakfast");
+    expect(mealPeriodFromLocalMinutes(9 * 60 + 59)).toBe("Breakfast");
+    expect(mealPeriodFromLocalMinutes(10 * 60)).toBe("Lunch");
+    expect(mealPeriodFromLocalMinutes(15 * 60 + 59)).toBe("Lunch");
+    expect(mealPeriodFromLocalMinutes(16 * 60)).toBe("Dinner");
+    expect(mealPeriodFromLocalMinutes(1 * 60 + 59)).toBe("Dinner");
+  });
+
+  it("classifies from a wall-clock date in a zone", () => {
+    // 2026-12-08 12:00 CT = 18:00Z → Lunch
+    expect(
+      mealPeriodFromDate(new Date("2026-12-08T18:00:00.000Z"), "America/Chicago"),
+    ).toBe("Lunch");
+    // 2026-12-08 17:00 CT = 23:00Z → Dinner
+    expect(
+      mealPeriodFromDate(new Date("2026-12-08T23:00:00.000Z"), "America/Chicago"),
+    ).toBe("Dinner");
+    // 2026-12-08 07:00 CT = 13:00Z → Breakfast
+    expect(
+      mealPeriodFromDate(new Date("2026-12-08T13:00:00.000Z"), "America/Chicago"),
+    ).toBe("Breakfast");
+  });
+
+  it("titles meals with the period and leaves gas/rest plain", () => {
+    const meal: OpsStop = {
+      StopId: 1,
+      Leg: LEG,
+      StopType: "meal",
+      Ordinal: 20,
+      DwellMinutes: 30,
+      Visited: false,
+      ScheduledMinutes: 12 * 60,
+    };
+    expect(opsStopTitle(meal)).toBe("Meal - Lunch");
+    expect(
+      opsStopTitle(meal, {
+        arrival: new Date("2026-12-08T23:00:00.000Z"),
+        timeZone: "America/Chicago",
+      }),
+    ).toBe("Meal - Dinner");
+    expect(
+      opsStopTitle({
+        ...meal,
+        StopType: "gas",
+        ScheduledMinutes: null,
+      }),
+    ).toBe("Gas");
+  });
+});
+
+describe("flanking bonuses and meal coords", () => {
+  it("skips gas/rest when finding bonuses around a meal", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", BonusID: 1, Ordinal: 10 }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 30,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+        bonus({
+          BonusCode: "C",
+          BonusID: 3,
+          Ordinal: 50,
+          Points: 0,
+          Latitude: 44,
+          Longitude: -88,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 40,
+          DwellMinutes: 30,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+        {
+          StopId: 3,
+          Leg: LEG,
+          StopType: "rest",
+          Ordinal: 45,
+          DwellMinutes: 240,
+          Visited: false,
+          ScheduledMinutes: 22 * 60,
+        },
+      ],
+      hops: [hop("A", "B", 60, 100), hop("B", "C", 60, 100)],
+    });
+    const mealKey = stopKey(2);
+    expect(flankingBonuses(ride, mealKey)).toEqual({
+      prev: expect.objectContaining({ BonusCode: "B" }),
+      next: expect.objectContaining({ BonusCode: "C" }),
+    });
+    const mealItem = routeItemsOnLeg(ride).find((item) => item.key === mealKey);
+    expect(mealItem?.kind).toBe("stop");
+    if (!mealItem || mealItem.kind !== "stop") throw new Error("meal missing");
+    expect(coordsForRouteItem(ride, mealItem)).toEqual({
+      latitude: 43,
+      longitude: -89,
+    });
   });
 });

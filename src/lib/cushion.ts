@@ -11,6 +11,7 @@ import {
   coordsForRouteItem,
   dwellMinutesOnAllStops,
   dwellMinutesOnUnvisitedStops,
+  flankingBonuses,
   routeItemsOnLeg,
   unvisitedRouteItems,
   type RouteItem,
@@ -479,8 +480,34 @@ export function etaForRouteItem(
   now: Date,
 ): Date | null {
   const window = legWindow(snapshot, now);
+  if (!window) return null;
+
+  // Meal ETA: halfway along the hop between flanking bonuses (gas/rest ignored
+  // when choosing neighbors). Uses prev arrival + layover + half travel.
+  const item =
+    unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
+    routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
+  if (item?.kind === "stop" && item.stop.StopType === "meal") {
+    const { prev, next } = flankingBonuses(snapshot, key);
+    if (prev && next) {
+      const prevArrival = eta(snapshot, prev.BonusCode, now);
+      const hop = hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode);
+      if (prevArrival && hop) {
+        return new Date(
+          prevArrival.getTime() +
+            (prev.LayoverMinutes || 0) * 60 * 1000 +
+            (hop.travelTimeMinutes / 2) * 60 * 1000,
+        );
+      }
+      const nextArrival = eta(snapshot, next.BonusCode, now);
+      if (prevArrival && nextArrival) {
+        return new Date((prevArrival.getTime() + nextArrival.getTime()) / 2);
+      }
+    }
+  }
+
   const route = routeItemDetail(snapshot, key);
-  if (!window || !route) return null;
+  if (!route) return null;
   const refTime = new Date(window.referenceTime);
   return new Date(refTime.getTime() + route.runningTravelTimeMinutes * 60 * 1000);
 }
