@@ -15,12 +15,9 @@ import {
 } from "../lib/actions";
 import {
   eta,
-  etaForRouteItem,
-  etaZoneCoords,
   formatHopTime,
   glance,
   gpsMissingReasonFromCode,
-  routeItemDetail,
   stopRoute,
   type Glance,
   type GpsMissingReason,
@@ -549,7 +546,6 @@ export function Ride({
               key={item.key}
               item={item}
               snapshot={snapshot}
-              now={now}
               onVisited={onStopVisited}
               onDwell={onStopDwell}
               onRemove={onRemoveStop}
@@ -899,7 +895,6 @@ function IncludedBonus({
 function IncludedOpsStop({
   item,
   snapshot,
-  now,
   onVisited,
   onDwell,
   onRemove,
@@ -907,16 +902,12 @@ function IncludedOpsStop({
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
   snapshot: Snapshot;
-  now: Date;
   onVisited: (stop: OpsStop, visited: boolean) => void;
   onDwell: (stop: OpsStop, minutes: number) => void;
   onRemove: (stop: OpsStop) => void;
   onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
   const stop = item.stop;
-  const route = routeItemDetail(snapshot, item.key);
-  const arrival = etaForRouteItem(snapshot, item.key, now);
-  const zone = etaZoneCoords(snapshot, item.key);
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
@@ -925,8 +916,7 @@ function IncludedOpsStop({
         {stopTypeLabel(stop.StopType)} | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
-        <p>Time placeholder — no location or distance.</p>
-        <label className="mt-4 flex min-h-11 items-center gap-3">
+        <label className="flex min-h-11 items-center gap-3">
           <input
             type="checkbox"
             checked={stop.Visited}
@@ -934,14 +924,6 @@ function IncludedOpsStop({
           />
           Visited
         </label>
-        {route ? (
-          <p className="mt-4">
-            ETA: {arrival ? formatEtaClock(arrival, zone) : ""}
-            <br />
-            Running total: {formatHopTime(route.runningTravelTimeMinutes)},{" "}
-            {route.runningDistanceMiles}m
-          </p>
-        ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2">
             Dwell
