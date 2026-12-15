@@ -1,3 +1,4 @@
+import { loadLastKnownPosition } from "../lib/actions";
 import { loadSnapshot } from "../lib/load";
 import { Ride } from "./ride";
 
@@ -18,8 +19,13 @@ export default async function Page({
 }) {
   try {
     const params = await searchParams;
-    const snapshot = await loadSnapshot(parsePreferredLeg(params.leg));
-    return <Ride initial={snapshot} />;
+    const [snapshot, lastKnownPosition] = await Promise.all([
+      loadSnapshot(parsePreferredLeg(params.leg)),
+      loadLastKnownPosition(),
+    ]);
+    return (
+      <Ride initial={snapshot} lastKnownPosition={lastKnownPosition} />
+    );
   } catch (error) {
     console.error("Failed to load the leg", error);
     return (
