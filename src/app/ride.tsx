@@ -12,8 +12,10 @@ import {
   eta,
   formatHopTime,
   glance,
+  gpsMissingReasonFromCode,
   stopRoute,
   type Glance,
+  type GpsMissingReason,
 } from "../lib/cushion";
 import {
   availableOnLeg,
@@ -89,6 +91,8 @@ export function Ride({ initial }: { initial: Snapshot }) {
   const [now, setNow] = useState(() => new Date());
   const [saveError, setSaveError] = useState<string | null>(null);
   const [figuresReady, setFiguresReady] = useState(false);
+  const [gpsMissingReason, setGpsMissingReason] =
+    useState<GpsMissingReason>("unknown");
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const revision = useRef(0);
@@ -109,29 +113,39 @@ export function Ride({ initial }: { initial: Snapshot }) {
     let cancelled = false;
     const revAtStart = revision.current;
 
-    const positionPromise = new Promise<{
-      latitude: number;
-      longitude: number;
-    } | null>((resolve) => {
+    type Fix =
+      | { ok: true; latitude: number; longitude: number }
+      | { ok: false; reason: GpsMissingReason };
+
+    const positionPromise = new Promise<Fix>((resolve) => {
       if (!navigator.geolocation) {
-        resolve(null);
+        resolve({ ok: false, reason: gpsMissingReasonFromCode(null) });
         return;
       }
       navigator.geolocation.getCurrentPosition(
         (position) =>
           resolve({
+            ok: true,
             latitude: position.coords.latitude,
             longitude: position.coords.longitude,
           }),
-        () => resolve(null),
+        (error) =>
+          resolve({
+            ok: false,
+            reason: gpsMissingReasonFromCode(error.code),
+          }),
         { enableHighAccuracy: true, timeout: 10000 },
       );
     });
 
     (async () => {
       try {
-        const here = await positionPromise;
+        const fix = await positionPromise;
         if (cancelled) return;
+        if (!fix.ok) setGpsMissingReason(fix.reason);
+        const here = fix.ok
+          ? { latitude: fix.latitude, longitude: fix.longitude }
+          : null;
         const positioned = setPosition(snapshotRef.current, here);
         publish(positioned);
         if (revision.current !== revAtStart) {
@@ -271,7 +285,7 @@ export function Ride({ initial }: { initial: Snapshot }) {
     }
   }
 
-  const view = glance(snapshot, now);
+  const view = glance(snapshot, now, gpsMissingReason);
   const included = includedOnLeg(snapshot);
   const available = availableOnLeg(snapshot);
 
@@ -281,7 +295,7 @@ export function Ride({ initial }: { initial: Snapshot }) {
         <p className="mb-3 text-lg text-red-600">{saveError}</p>
       ) : null}
       <Glance view={view} ready={figuresReady} />
-      <NextStop snapshot={snapshot} now={now} />
+      <NextStop snapshot={snapshot} now={now} gpsMissingReason={gpsMissingReason} />
 
       <h2 className="mt-8 text-xl font-semibold">Included: {included.length}</h2>
       {included.length === 0 ? (
@@ -435,23 +449,41 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   if (!view) {
     return <p className="text-2xl">Leg is not available.</p>;
   }
+  const gpsMissing = ready && !view.gpsOk;
   return (
     <header>
       <p className="text-4xl font-semibold leading-tight">
         {view.legNumber} | {view.timeLeft} |{" "}
-        {ready ? (
+        {!ready ? (
+          "…"
+        ) : view.gpsOk ? (
           <span className={view.cushionAhead ? "text-green-700" : "text-red-600"}>
             {view.cushion}
           </span>
         ) : (
-          "…"
+          <span className="text-neutral-700">—</span>
         )}
       </p>
       <p className="mt-2 text-2xl">
-        {ready
-          ? `R | ${view.remainingMiles}m | ${view.remainingTime} | ${view.remainingPoints}p`
-          : "R | …"}
+        {!ready
+          ? "R | …"
+          : view.gpsOk
+            ? `R | ${view.remainingMiles}m | ${view.remainingTime} | ${view.remainingPoints}p`
+            : `R | — | — | ${view.remainingPoints}p`}
       </p>
+      {gpsMissing ? (
+        <>
+          <p className="mt-1 text-xl text-neutral-700">
+            no GPS: {view.gpsReasonLabel}
+          </p>
+          {view.planFromNext ? (
+            <p className="mt-1 text-xl text-neutral-700">
+              from next: {view.planFromNext.miles}m | {view.planFromNext.time}{" "}
+              (no GPS leg)
+            </p>
+          ) : null}
+        </>
+      ) : null}
       <p className="mt-1 text-2xl">
         {ready
           ? `T | ${view.totalMiles}m | ${view.totalTime} | ${view.totalPoints}p`
@@ -461,8 +493,16 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   );
 }
 
-function NextStop({ snapshot, now }: { snapshot: Snapshot; now: Date }) {
-  const stop = glance(snapshot, now)?.nextStop;
+function NextStop({
+  snapshot,
+  now,
+  gpsMissingReason,
+}: {
+  snapshot: Snapshot;
+  now: Date;
+  gpsMissingReason: GpsMissingReason;
+}) {
+  const stop = glance(snapshot, now, gpsMissingReason)?.nextStop;
   if (!stop) {
     return <p className="mt-6 text-2xl">No stops left</p>;
   }
