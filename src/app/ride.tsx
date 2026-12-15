@@ -36,6 +36,7 @@ import {
   type Bonus,
   type Snapshot,
 } from "../lib/snapshot";
+import { formatEtaClock } from "../lib/timezone";
 
 function writeLegParam(leg: number) {
   const url = new URL(window.location.href);
@@ -480,7 +481,13 @@ function NextStop({ snapshot, now }: { snapshot: Snapshot; now: Date }) {
           : ""}
       </p>
       {arrival ? (
-        <p className="mt-1 text-xl">ETA {arrival.toLocaleString()}</p>
+        <p className="mt-1 text-xl">
+          ETA{" "}
+          {formatEtaClock(arrival, {
+            latitude: stop.Latitude,
+            longitude: stop.Longitude,
+          })}
+        </p>
       ) : null}
     </section>
   );
@@ -532,7 +539,13 @@ function IncludedStop({
         </label>
         {route ? (
           <p className="mt-4">
-            ETA: {arrival ? arrival.toLocaleString() : ""}
+            ETA:{" "}
+            {arrival
+              ? formatEtaClock(arrival, {
+                  latitude: bonus.Latitude,
+                  longitude: bonus.Longitude,
+                })
+              : ""}
             <br />
             From previous: {formatHopTime(route.travelTimeMinutes)}, {route.distanceMiles}m
             <br />
