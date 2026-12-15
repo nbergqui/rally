@@ -1,8 +1,5 @@
 import { z } from "zod";
 
-/** The screen always opens on leg 3. */
-export const ACTIVE_LEG = 3;
-
 export const CURRENT_LOCATION = "CURRENT_LOCATION";
 
 export const bonusSchema = z.object({
@@ -73,9 +70,67 @@ export function orderedLegs(snapshot: Snapshot): Leg[] {
   return [...snapshot.legs].sort((a, b) => a.Leg - b.Leg);
 }
 
-/** Same lookup the current screen uses: legs ordered by number, then index leg-1. */
+/** Look up by leg number so gaps (3, 4, 103) work. */
 export function activeLegRecord(snapshot: Snapshot): Leg | null {
-  return orderedLegs(snapshot)[snapshot.activeLeg - 1] ?? null;
+  return (
+    orderedLegs(snapshot).find((leg) => leg.Leg === snapshot.activeLeg) ?? null
+  );
+}
+
+function validInstant(value: string | null): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Default active leg: window that contains now, else nearest upcoming start,
+ * else the highest leg number. Missing or invalid times are skipped for the
+ * first two rules so odd scratch legs still resolve.
+ */
+export function chooseDefaultActiveLeg(legs: Leg[], now: Date): number | null {
+  const sorted = [...legs].sort((a, b) => a.Leg - b.Leg);
+  if (sorted.length === 0) return null;
+
+  const nowMs = now.getTime();
+  const timed = sorted.map((leg) => ({
+    leg,
+    start: validInstant(leg.StartTime),
+    checkpoint: validInstant(leg.CheckpointTime),
+  }));
+
+  const current = timed
+    .filter(
+      ({ start, checkpoint }) =>
+        start != null &&
+        checkpoint != null &&
+        start.getTime() <= nowMs &&
+        nowMs <= checkpoint.getTime(),
+    )
+    .sort((a, b) => b.leg.Leg - a.leg.Leg);
+  if (current[0]) return current[0].leg.Leg;
+
+  const upcoming = timed
+    .filter(({ start }) => start != null && start.getTime() > nowMs)
+    .sort(
+      (a, b) =>
+        (a.start as Date).getTime() - (b.start as Date).getTime() ||
+        a.leg.Leg - b.leg.Leg,
+    );
+  if (upcoming[0]) return upcoming[0].leg.Leg;
+
+  return sorted[sorted.length - 1].Leg;
+}
+
+export function setActiveLeg(snapshot: Snapshot, activeLeg: number): Snapshot {
+  if (!snapshot.legs.some((leg) => leg.Leg === activeLeg)) return snapshot;
+  if (snapshot.activeLeg === activeLeg) return snapshot;
+  return parseSnapshot({
+    ...snapshot,
+    activeLeg,
+    hops: [],
+    remainingHops: [],
+  });
 }
 
 export function includedOnLeg(snapshot: Snapshot): Bonus[] {

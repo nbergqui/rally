@@ -9,7 +9,9 @@ import {
   stopRoute,
   totalMinutes,
 } from "./cushion";
-import { ACTIVE_LEG, type Bonus, type Hop, type Snapshot } from "./snapshot";
+import { type Bonus, type Hop, type Snapshot } from "./snapshot";
+
+const LEG = 3;
 
 function bonus(overrides: Partial<Bonus> = {}): Bonus {
   return {
@@ -21,7 +23,7 @@ function bonus(overrides: Partial<Bonus> = {}): Bonus {
     Longitude: -91.1,
     AvailableHours: null,
     Description: null,
-    Leg: ACTIVE_LEG,
+    Leg: LEG,
     Ordinal: 1,
     Include: true,
     Visited: false,
@@ -57,12 +59,12 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       },
       {
         LegId: 3,
-        Leg: ACTIVE_LEG,
+        Leg: LEG,
         StartTime: "2026-12-08T15:00:00.000Z",
         CheckpointTime: "2026-12-10T15:00:00.000Z",
       },
     ],
-    activeLeg: ACTIVE_LEG,
+    activeLeg: LEG,
     hops: [],
     position: null,
     remainingHops: [],

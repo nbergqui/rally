@@ -1,20 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTIVE_LEG,
+  activeLegRecord,
   availableOnLeg,
   canMoveDown,
   canMoveUp,
+  chooseDefaultActiveLeg,
   includedOnLeg,
   moveBonus,
   plannedHopRequests,
   remainingHopRequests,
+  setActiveLeg,
   setInclude,
   setLayover,
   setPosition,
   setVisited,
   type Bonus,
+  type Leg,
   type Snapshot,
 } from "./snapshot";
+
+const LEG = 3;
 
 function bonus(overrides: Partial<Bonus> = {}): Bonus {
   return {
@@ -26,7 +31,7 @@ function bonus(overrides: Partial<Bonus> = {}): Bonus {
     Longitude: -91.1,
     AvailableHours: "9-5",
     Description: "A stop",
-    Leg: ACTIVE_LEG,
+    Leg: LEG,
     Ordinal: 1,
     Include: true,
     Visited: false,
@@ -53,17 +58,112 @@ function snapshot(bonuses: Bonus[]): Snapshot {
       },
       {
         LegId: 3,
-        Leg: ACTIVE_LEG,
+        Leg: LEG,
         StartTime: "2026-12-08T15:00:00.000Z",
         CheckpointTime: "2026-12-10T15:00:00.000Z",
       },
     ],
-    activeLeg: ACTIVE_LEG,
+    activeLeg: LEG,
     hops: [],
     position: null,
     remainingHops: [],
   };
 }
+
+function leg(
+  number: number,
+  start: string | null,
+  checkpoint: string | null,
+): Leg {
+  return {
+    LegId: number,
+    Leg: number,
+    StartTime: start,
+    CheckpointTime: checkpoint,
+  };
+}
+
+describe("chooseDefaultActiveLeg", () => {
+  const eastCoast = [
+    leg(3, "2026-12-08T15:00:00.000Z", "2026-12-10T15:00:00.000Z"),
+    leg(4, "2026-12-11T15:00:00.000Z", "2026-12-13T15:00:00.000Z"),
+    leg(103, "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"),
+  ];
+
+  it("picks the leg whose window contains now", () => {
+    expect(
+      chooseDefaultActiveLeg(eastCoast, new Date("2026-12-09T12:00:00.000Z")),
+    ).toBe(3);
+    expect(
+      chooseDefaultActiveLeg(eastCoast, new Date("2026-12-12T12:00:00.000Z")),
+    ).toBe(4);
+  });
+
+  it("picks the nearest upcoming when none are active", () => {
+    expect(
+      chooseDefaultActiveLeg(eastCoast, new Date("2026-12-07T12:00:00.000Z")),
+    ).toBe(3);
+    expect(
+      chooseDefaultActiveLeg(eastCoast, new Date("2026-12-10T16:00:00.000Z")),
+    ).toBe(4);
+  });
+
+  it("falls back to the highest leg number when all windows are past", () => {
+    expect(
+      chooseDefaultActiveLeg(eastCoast, new Date("2026-12-20T12:00:00.000Z")),
+    ).toBe(103);
+  });
+
+  it("ignores legs with missing times for current/upcoming rules", () => {
+    const mixed = [
+      leg(3, null, null),
+      leg(4, "2026-12-11T15:00:00.000Z", "2026-12-13T15:00:00.000Z"),
+      leg(103, null, "not-a-date"),
+    ];
+    expect(
+      chooseDefaultActiveLeg(mixed, new Date("2026-12-12T12:00:00.000Z")),
+    ).toBe(4);
+    expect(
+      chooseDefaultActiveLeg(mixed, new Date("2026-12-20T12:00:00.000Z")),
+    ).toBe(103);
+  });
+
+  it("returns null when there are no legs", () => {
+    expect(chooseDefaultActiveLeg([], new Date())).toBeNull();
+  });
+});
+
+describe("active leg helpers", () => {
+  it("looks up the active leg by number, not array index", () => {
+    const odd = snapshot([]);
+    odd.legs = [
+      leg(3, "2026-12-08T15:00:00.000Z", "2026-12-10T15:00:00.000Z"),
+      leg(4, "2026-12-11T15:00:00.000Z", "2026-12-13T15:00:00.000Z"),
+      leg(103, "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"),
+    ];
+    odd.activeLeg = 103;
+    expect(activeLegRecord(odd)?.Leg).toBe(103);
+  });
+
+  it("clears hops when switching legs and ignores unknown numbers", () => {
+    const start = snapshot([bonus()]);
+    start.hops = [
+      {
+        fromBonusCode: "A",
+        toBonusCode: "B",
+        distanceMiles: 10,
+        travelTimeMinutes: 20,
+      },
+    ];
+    start.remainingHops = start.hops;
+    const next = setActiveLeg(start, 2);
+    expect(next.activeLeg).toBe(2);
+    expect(next.hops).toEqual([]);
+    expect(next.remainingHops).toEqual([]);
+    expect(setActiveLeg(start, 99)).toBe(start);
+    expect(setActiveLeg(start, LEG)).toBe(start);
+  });
+});
 
 describe("snapshot edits", () => {
   const start = snapshot([
