@@ -43,3 +43,11 @@ model RallyLeg {
   CheckpointTime DateTime? @db.DateTime
   StartTime      DateTime? @db.DateTime
 }
+
+/// Singleton last GPS fix for the rider (one row, Id = 1).
+model RallyRiderPosition {
+  Id        Int      @id
+  Latitude  Decimal  @db.Decimal(9, 6)
+  Longitude Decimal  @db.Decimal(9, 6)
+  UpdatedAt DateTime @default(dbgenerated("getutcdate()"), map: "DF_RallyRiderPosition_UpdatedAt")
+}

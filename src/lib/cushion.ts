@@ -47,19 +47,35 @@ export type GlanceWithGps = GlanceShared & {
 };
 
 /**
- * GPS missing while stops remain: primary remaining/cushion are unknown so a
- * collapsed remaining chain cannot look like a healthy ride. Optional
- * plan-from-next is drive+layover from the first unvisited stop onward only
- * (excludes the missing GPS→first hop) and must be labelled in the UI.
+ * Live GPS missing while stops remain. Still show the honest “no GPS” line.
+ * - No stored position: remaining/cushion stay unknown; plan-from-next is the
+ *   chain from the first unvisited stop onward (excludes the missing GPS hop).
+ * - Stored/stale position: remaining/cushion use that fix for hop math, but
+ *   the UI still says there is no live GPS.
  */
 export type GlanceWithoutGps = GlanceShared & {
   gpsOk: false;
   gpsReason: GpsMissingReason;
   gpsReasonLabel: string;
-  planFromNext: PlanFromNext;
+  planFromNext: PlanFromNext | null;
+  staleFix: {
+    cushion: string;
+    cushionAhead: boolean;
+    remainingMiles: number;
+    remainingTime: string;
+  } | null;
 };
 
 export type Glance = GlanceWithGps | GlanceWithoutGps;
+
+export type GlanceOptions = {
+  gpsMissingReason?: GpsMissingReason;
+  /**
+   * True only for a fresh geolocation fix on this page load.
+   * Defaults to whether `snapshot.position` is set (legacy call sites).
+   */
+  liveGps?: boolean;
+};
 
 export type LegWindow = {
   timeLeft: string;
@@ -242,8 +258,15 @@ export function nextStop(snapshot: Snapshot): Bonus | null {
 export function glance(
   snapshot: Snapshot,
   now: Date,
-  gpsMissingReason: GpsMissingReason = "unknown",
+  gpsMissingReasonOrOptions: GpsMissingReason | GlanceOptions = "unknown",
 ): Glance | null {
+  const options: GlanceOptions =
+    typeof gpsMissingReasonOrOptions === "string"
+      ? { gpsMissingReason: gpsMissingReasonOrOptions }
+      : gpsMissingReasonOrOptions;
+  const gpsMissingReason = options.gpsMissingReason ?? "unknown";
+  const liveGps = options.liveGps ?? snapshot.position != null;
+
   const window = legWindow(snapshot, now);
   if (!window) return null;
 
@@ -258,19 +281,41 @@ export function glance(
   };
 
   const unvisited = unvisitedIncluded(snapshot);
-  const gpsMissing = snapshot.position == null && unvisited.length > 0;
+  const liveGpsMissing = !liveGps && unvisited.length > 0;
 
-  if (gpsMissing) {
+  if (liveGpsMissing) {
     const planned = plannedRemainingFromUnvisited(snapshot);
+    const planFromNext: PlanFromNext = {
+      miles: planned.miles,
+      time: formatHoursMinutes(planned.minutes),
+    };
+
+    if (snapshot.position) {
+      const cushion = formatCushion(
+        parseClock(window.timeLeft) - remainingMinutes(snapshot),
+      );
+      return {
+        ...shared,
+        gpsOk: false,
+        gpsReason: gpsMissingReason,
+        gpsReasonLabel: gpsMissingReasonLabel(gpsMissingReason),
+        planFromNext: null,
+        staleFix: {
+          cushion: cushion.label,
+          cushionAhead: cushion.ahead,
+          remainingMiles: remainingDistance(snapshot),
+          remainingTime: formatHoursMinutes(remainingMinutes(snapshot)),
+        },
+      };
+    }
+
     return {
       ...shared,
       gpsOk: false,
       gpsReason: gpsMissingReason,
       gpsReasonLabel: gpsMissingReasonLabel(gpsMissingReason),
-      planFromNext: {
-        miles: planned.miles,
-        time: formatHoursMinutes(planned.minutes),
-      },
+      planFromNext,
+      staleFix: null,
     };
   }
 

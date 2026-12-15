@@ -305,11 +305,47 @@ describe("honest GPS failure", () => {
       totalPoints: 500,
     });
     if (!view || view.gpsOk) throw new Error("expected no-GPS glance");
-    expect("cushion" in view).toBe(false);
-    expect("remainingMiles" in view).toBe(false);
+    expect(view.staleFix).toBeNull();
     expect(view.planFromNext).toEqual({
       miles: 50,
       time: "2h 5m",
+    });
+  });
+
+  it("uses a stored position for remaining while still marking no live GPS", () => {
+    const stale = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "A", Ordinal: 1, Points: 100, LayoverMinutes: 10 }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 2,
+          Points: 200,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      position: { latitude: 40, longitude: -91 },
+      remainingHops: [
+        hop("CURRENT_LOCATION", "A", 60, 40),
+        hop("A", "B", 90, 80),
+      ],
+      hops: [hop("A", "B", 90, 80)],
+    });
+    const view = glance(stale, during, {
+      gpsMissingReason: "denied",
+      liveGps: false,
+    });
+    expect(view?.gpsOk).toBe(false);
+    if (!view || view.gpsOk) throw new Error("expected no-GPS glance");
+    expect(view.gpsReasonLabel).toBe("permission denied");
+    expect(view.planFromNext).toBeNull();
+    expect(view.staleFix).toEqual({
+      remainingMiles: 120,
+      remainingTime: "2h 40m",
+      cushion: expect.stringMatching(/^\+/),
+      cushionAhead: true,
     });
   });
 
