@@ -35,9 +35,16 @@ import {
   writeLocalLastPosition,
 } from "../lib/last-position";
 import {
+  readLocalOpsStopsVisible,
+  writeLocalOpsStopsVisible,
+} from "../lib/ops-stops-visibility";
+import {
   availableOnLeg,
+  canMoveDown,
+  canMoveUp,
   includedOnLeg,
   mapsSearchUrl,
+  moveBonus,
   orderedLegs,
   plannedHopRequests,
   remainingHopRequests,
@@ -138,9 +145,14 @@ export function Ride({
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
+  const [showOpsStops, setShowOpsStops] = useState(true);
   const revision = useRef(0);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+
+  useEffect(() => {
+    setShowOpsStops(readLocalOpsStopsVisible());
+  }, []);
 
   function publish(next: Snapshot) {
     snapshotRef.current = next;
@@ -311,7 +323,12 @@ export function Ride({
 
   async function onMove(item: RouteItem, direction: "up" | "down") {
     const previous = snapshotRef.current;
-    const next = moveRouteItem(previous, item.key, direction);
+    // When ops stops are hidden, move bonuses against neighboring bonuses only
+    // so Up/Down does not appear to no-op against an invisible gas/meal/rest.
+    const next =
+      !showOpsStops && item.kind === "bonus"
+        ? moveBonus(previous, item.bonus.BonusCode, direction)
+        : moveRouteItem(previous, item.key, direction);
     if (next === previous) return;
     const rev = ++revision.current;
     publish(next);
@@ -344,6 +361,11 @@ export function Ride({
     } catch {
       setSaveError("Drive times did not load");
     }
+  }
+
+  function onToggleOpsStops(visible: boolean) {
+    setShowOpsStops(visible);
+    writeLocalOpsStopsVisible(visible);
   }
 
   async function onStopVisited(stop: OpsStop, visited: boolean) {
@@ -454,6 +476,9 @@ export function Ride({
     liveGps,
   });
   const routeItems = routeItemsOnLeg(snapshot);
+  const visibleRouteItems = showOpsStops
+    ? routeItems
+    : routeItems.filter((item) => item.kind === "bonus");
   const available = availableOnLeg(snapshot);
 
   return (
@@ -491,21 +516,30 @@ export function Ride({
         >
           Recalculate all
         </button>
+        <label className="flex min-h-11 items-center gap-3 text-base">
+          <input
+            type="checkbox"
+            checked={showOpsStops}
+            onChange={(event) => onToggleOpsStops(event.target.checked)}
+          />
+          Show gas / meal / rest
+        </label>
       </section>
 
       <h2 className="mt-8 text-xl font-semibold">
-        Included: {routeItems.length}
+        Included: {visibleRouteItems.length}
       </h2>
-      {routeItems.length === 0 ? (
+      {visibleRouteItems.length === 0 ? (
         <p className="mt-2">No included bonuses available.</p>
       ) : (
-        routeItems.map((item) =>
+        visibleRouteItems.map((item) =>
           item.kind === "bonus" ? (
             <IncludedBonus
               key={item.key}
               item={item}
               snapshot={snapshot}
               now={now}
+              showOpsStops={showOpsStops}
               onInclude={onInclude}
               onVisited={onVisited}
               onMove={onMove}
@@ -772,6 +806,7 @@ function IncludedBonus({
   item,
   snapshot,
   now,
+  showOpsStops,
   onInclude,
   onVisited,
   onMove,
@@ -779,6 +814,7 @@ function IncludedBonus({
   item: Extract<RouteItem, { kind: "bonus" }>;
   snapshot: Snapshot;
   now: Date;
+  showOpsStops: boolean;
   onInclude: (bonus: Bonus, include: boolean) => void;
   onVisited: (bonus: Bonus, visited: boolean) => void;
   onMove: (item: RouteItem, direction: "up" | "down") => void;
@@ -786,6 +822,12 @@ function IncludedBonus({
   const bonus = item.bonus;
   const route = stopRoute(snapshot, bonus.BonusCode);
   const arrival = eta(snapshot, bonus.BonusCode, now);
+  const canUp = showOpsStops
+    ? canMoveRouteItem(snapshot, item.key, "up")
+    : canMoveUp(snapshot, bonus.BonusCode);
+  const canDown = showOpsStops
+    ? canMoveRouteItem(snapshot, item.key, "down")
+    : canMoveDown(snapshot, bonus.BonusCode);
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
@@ -827,7 +869,7 @@ function IncludedBonus({
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
-            disabled={!canMoveRouteItem(snapshot, item.key, "up")}
+            disabled={!canUp}
             onClick={() => onMove(item, "up")}
           >
             Up
@@ -835,7 +877,7 @@ function IncludedBonus({
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
-            disabled={!canMoveRouteItem(snapshot, item.key, "down")}
+            disabled={!canDown}
             onClick={() => onMove(item, "down")}
           >
             Down
