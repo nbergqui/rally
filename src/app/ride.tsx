@@ -360,9 +360,12 @@ export function Ride({
     }
   }
 
-  function onToggleOpsStops(visible: boolean) {
-    setShowOpsStops(visible);
-    writeLocalOpsStopsVisible(visible);
+  function onToggleOpsStops() {
+    setShowOpsStops((current) => {
+      const next = !current;
+      writeLocalOpsStopsVisible(next);
+      return next;
+    });
   }
 
   async function onStopVisited(stop: OpsStop, visited: boolean) {
@@ -513,14 +516,13 @@ export function Ride({
         >
           Recalculate all
         </button>
-        <label className="flex min-h-11 items-center gap-3 text-base">
-          <input
-            type="checkbox"
-            checked={showOpsStops}
-            onChange={(event) => onToggleOpsStops(event.target.checked)}
-          />
-          Show gas / meal / rest
-        </label>
+        <button
+          type="button"
+          className="min-h-11 border border-neutral-400 px-4 text-lg"
+          onClick={onToggleOpsStops}
+        >
+          {showOpsStops ? "Hide stops" : "Show stops"}
+        </button>
       </section>
 
       <h2 className="mt-8 text-xl font-semibold">
