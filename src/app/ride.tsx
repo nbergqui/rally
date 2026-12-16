@@ -923,7 +923,7 @@ function IncludedOpsStop({
   const showHalfwayEta = usesHalfwayBonusEta(stop.StopType);
   const showGasEta = stop.StopType === "gas";
   const arrival = showHalfwayEta
-    ? etaForRouteItem(snapshot, item.key, now)
+    ? etaForRouteItem(snapshot, item.key, now, milesToEmpty)
     : showGasEta
       ? estimateGasEta(snapshot, item.key, now, milesToEmpty)
       : null;

@@ -381,6 +381,165 @@ describe("meal/rest halfway ETA", () => {
       "2026-12-08T16:50:00.000Z",
     );
   });
+
+  it("adds earlier gas dwell on the same hop and never lands before that gas", () => {
+    // A→B is 120 miles / 120 min. Miles-to-empty 40 places gas at 40 miles
+    // (40 min). Meal halfway is 60 min, plus the 10 min gas dwell → 70 min.
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 30,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(eta(ride, "A", now)?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
+    expect(estimateGasEta(ride, stopKey(1), now, 40)?.toISOString()).toBe(
+      "2026-12-08T15:40:00.000Z",
+    );
+    expect(etaForRouteItem(ride, stopKey(2), now, 40)?.toISOString()).toBe(
+      "2026-12-08T16:10:00.000Z",
+    );
+  });
+
+  it("does not let a meal ETA move the gas ETA", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 30,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    const withoutMeal = snapshot({
+      ...ride,
+      stops: ride.stops.filter((stop) => stop.StopType === "gas"),
+    });
+    expect(estimateGasEta(ride, stopKey(1), now, 40)?.toISOString()).toBe(
+      estimateGasEta(withoutMeal, stopKey(1), now, 40)?.toISOString(),
+    );
+  });
+
+  it("holds a meal until after a gas that is past the hop midpoint", () => {
+    // Gas at 90 miles (90 min) is after the 60 min midpoint, but it is listed
+    // before the meal, so the meal waits for that gas plus its dwell.
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "rest",
+          Ordinal: 30,
+          DwellMinutes: 360,
+          Visited: false,
+          ScheduledMinutes: 22 * 60 + 30,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(estimateGasEta(ride, stopKey(1), now, 90)?.toISOString()).toBe(
+      "2026-12-08T16:30:00.000Z",
+    );
+    expect(etaForRouteItem(ride, stopKey(2), now, 90)?.toISOString()).toBe(
+      "2026-12-08T16:40:00.000Z",
+    );
+  });
 });
 
 describe("estimateGasEta (display-only)", () => {
