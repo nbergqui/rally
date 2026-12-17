@@ -507,20 +507,23 @@ export function eta(snapshot: Snapshot, bonusCode: string, now: Date): Date | nu
 }
 
 /**
- * Unvisited gas stops on the same bonus hop that sit before `key` in the list.
- * Meal/rest ETAs add these dwells. Gas ETAs never call back into this path.
+ * Unvisited gas stops on the same bonus hop, on one side of `key`.
+ * Meal/rest ETAs read these. Gas ETAs never call back into this path.
  */
-function gasesBeforeOnHop(
+function gasesOnHop(
   snapshot: Snapshot,
   key: string,
   prevCode: string,
   nextCode: string,
+  side: "before" | "after",
 ): { key: string; dwellMinutes: number }[] {
   const items = routeItemsOnLeg(snapshot);
   const index = items.findIndex((entry) => entry.key === key);
   if (index < 0) return [];
+  const start = side === "before" ? 0 : index + 1;
+  const end = side === "before" ? index : items.length;
   const gases: { key: string; dwellMinutes: number }[] = [];
-  for (let i = 0; i < index; i++) {
+  for (let i = start; i < end; i++) {
     const entry = items[i];
     if (entry.kind !== "stop" || entry.stop.StopType !== "gas") continue;
     if (entry.stop.Visited) continue;
@@ -548,10 +551,13 @@ export function etaForRouteItem(
   const window = legWindow(snapshot, now);
   if (!window) return null;
 
-  // Meal/rest ETA: halfway along the hop between flanking bonuses, plus dwell
-  // of gas stops that are already on that hop and earlier in the list.
-  // Gas times come from estimateGasEta (bonus hop only). This does not read
-  // meal/rest ETAs, so the two displays cannot recurse.
+  // Meal/rest ETA. Gas times come from estimateGasEta (bonus hop only) and
+  // are never recomputed from meal/rest, so the two displays cannot recurse.
+  // - No gas after this stop on the hop: halfway along the bonus hop, plus
+  //   dwell of gases already listed before it. If that gas is past the
+  //   midpoint, wait until the gas ETA plus those dwells.
+  // - A gas follows this stop on the hop: halfway between the previous
+  //   anchor and that gas ETA, so the meal/rest stays before the gas.
   const item =
     unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
     routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
@@ -561,20 +567,21 @@ export function etaForRouteItem(
       const prevArrival = eta(snapshot, prev.BonusCode, now);
       const hop = hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode);
       if (prevArrival && hop) {
-        const gases = gasesBeforeOnHop(
+        const gasesBefore = gasesOnHop(
           snapshot,
           key,
           prev.BonusCode,
           next.BonusCode,
+          "before",
         );
         const dwellMs =
-          gases.reduce((sum, gas) => sum + gas.dwellMinutes, 0) * 60 * 1000;
-        let arrivalMs =
-          prevArrival.getTime() +
-          (prev.LayoverMinutes || 0) * 60 * 1000 +
-          (hop.travelTimeMinutes / 2) * 60 * 1000 +
-          dwellMs;
-        const lastGas = gases[gases.length - 1];
+          gasesBefore.reduce((sum, gas) => sum + gas.dwellMinutes, 0) *
+          60 *
+          1000;
+        const prevDeparture =
+          prevArrival.getTime() + (prev.LayoverMinutes || 0) * 60 * 1000;
+        let anchorMs = prevDeparture + dwellMs;
+        const lastGas = gasesBefore[gasesBefore.length - 1];
         if (lastGas) {
           const gasEta = estimateGasEta(
             snapshot,
@@ -584,9 +591,32 @@ export function etaForRouteItem(
           );
           if (gasEta) {
             const floorMs = gasEta.getTime() + dwellMs;
-            if (floorMs > arrivalMs) arrivalMs = floorMs;
+            if (floorMs > anchorMs) anchorMs = floorMs;
           }
         }
+        const nextGas = gasesOnHop(
+          snapshot,
+          key,
+          prev.BonusCode,
+          next.BonusCode,
+          "after",
+        )[0];
+        if (nextGas) {
+          const nextGasEta = estimateGasEta(
+            snapshot,
+            nextGas.key,
+            now,
+            milesToEmpty,
+          );
+          if (nextGasEta) {
+            const capMs = nextGasEta.getTime();
+            if (capMs <= anchorMs) return new Date(capMs);
+            return new Date(anchorMs + (capMs - anchorMs) / 2);
+          }
+        }
+        let arrivalMs =
+          prevDeparture + (hop.travelTimeMinutes / 2) * 60 * 1000 + dwellMs;
+        if (anchorMs > arrivalMs) arrivalMs = anchorMs;
         return new Date(arrivalMs);
       }
       const nextArrival = eta(snapshot, next.BonusCode, now);

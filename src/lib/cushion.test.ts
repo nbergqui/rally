@@ -540,6 +540,61 @@ describe("meal/rest halfway ETA", () => {
       "2026-12-08T16:40:00.000Z",
     );
   });
+
+  it("keeps a meal before a gas that follows it on the same hop", () => {
+    // Moved above the gas. Full-hop midpoint would be 60 min (16:00), which
+    // is after the gas at 40 min (15:40). Place the meal halfway from A to
+    // that gas instead.
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 20,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 30,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    const gasEta = estimateGasEta(ride, stopKey(1), now, 40);
+    const mealEta = etaForRouteItem(ride, stopKey(2), now, 40);
+    expect(gasEta?.toISOString()).toBe("2026-12-08T15:40:00.000Z");
+    expect(mealEta?.toISOString()).toBe("2026-12-08T15:20:00.000Z");
+    expect(mealEta && gasEta && mealEta.getTime() < gasEta.getTime()).toBe(
+      true,
+    );
+  });
 });
 
 describe("estimateGasEta (display-only)", () => {
