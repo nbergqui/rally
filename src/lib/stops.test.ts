@@ -406,7 +406,7 @@ describe("meal period and title", () => {
     ).toBe("Breakfast");
   });
 
-  it("titles meals from schedule first, not the display ETA line", () => {
+  it("titles meals from the display ETA so reorder updates the period", () => {
     const meal: OpsStop = {
       StopId: 1,
       Leg: LEG,
@@ -416,29 +416,28 @@ describe("meal period and title", () => {
       Visited: false,
       ScheduledMinutes: 12 * 60,
     };
+    // No arrival → schedule (12:00) → Lunch.
     expect(opsStopTitle(meal)).toBe("Meal - Lunch");
-    // Arrival would be Dinner in CT; schedule (12:00) still wins → Lunch.
+    // Display ETA in Dinner window wins over schedule Lunch.
     expect(
       opsStopTitle(meal, {
         arrival: new Date("2026-12-08T23:00:00.000Z"),
         timeZone: "America/Chicago",
       }),
-    ).toBe("Meal - Lunch");
+    ).toBe("Meal - Dinner");
+    // Reorder into Breakfast window updates the title.
+    expect(
+      opsStopTitle(meal, {
+        arrival: new Date("2026-12-08T13:00:00.000Z"),
+        timeZone: "America/Chicago",
+      }),
+    ).toBe("Meal - Breakfast");
     expect(
       opsStopTitle({
         ...meal,
         ScheduledMinutes: null,
       }),
     ).toBe("Meal - Lunch");
-    expect(
-      opsStopTitle(
-        { ...meal, ScheduledMinutes: null },
-        {
-          arrival: new Date("2026-12-08T23:00:00.000Z"),
-          timeZone: "America/Chicago",
-        },
-      ),
-    ).toBe("Meal - Dinner");
     expect(
       opsStopTitle({
         ...meal,
@@ -472,7 +471,7 @@ describe("rest period and title", () => {
     ).toBe("Late");
   });
 
-  it("titles rests from schedule first, not the display ETA line", () => {
+  it("titles rests from the display ETA so reorder updates the period", () => {
     const rest: OpsStop = {
       StopId: 1,
       Leg: LEG,
@@ -482,23 +481,22 @@ describe("rest period and title", () => {
       Visited: false,
       ScheduledMinutes: 22 * 60 + 30,
     };
+    // No arrival → schedule (22:30) → Late.
     expect(opsStopTitle(rest)).toBe("Rest - Late");
-    // Arrival would be Early in CT; schedule (22:30) still wins → Late.
+    // Display ETA in Early window wins over schedule Late.
     expect(
       opsStopTitle(rest, {
         arrival: new Date("2026-12-08T21:00:00.000Z"),
         timeZone: "America/Chicago",
       }),
-    ).toBe("Rest - Late");
-    expect(
-      opsStopTitle(
-        { ...rest, ScheduledMinutes: null },
-        {
-          arrival: new Date("2026-12-08T21:00:00.000Z"),
-          timeZone: "America/Chicago",
-        },
-      ),
     ).toBe("Rest - Early");
+    // Back into Late window updates the title again.
+    expect(
+      opsStopTitle(rest, {
+        arrival: new Date("2026-12-09T04:30:00.000Z"),
+        timeZone: "America/Chicago",
+      }),
+    ).toBe("Rest - Late");
   });
 });
 

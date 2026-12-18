@@ -157,7 +157,10 @@ export function usesOpsDisplayEta(stopType: StopType): boolean {
 
 /**
  * Title for an ops stop; meals/rests include time-of-day labels.
- * Period comes from scheduled minutes first (not the display ETA line).
+ * Period follows the display ETA when present (so Up/Down into another
+ * window updates Breakfast/Lunch/Dinner or Early/Late). Scheduled minutes
+ * are the fallback when there is no arrival clock. Titles are informational
+ * only and never feed totals or cushion.
  */
 export function opsStopTitle(
   stop: OpsStop,
@@ -165,19 +168,19 @@ export function opsStopTitle(
 ): string {
   if (stop.StopType === "meal") {
     let period: MealPeriod = "Lunch";
-    if (stop.ScheduledMinutes != null) {
-      period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
-    } else if (options.arrival && options.timeZone) {
+    if (options.arrival && options.timeZone) {
       period = mealPeriodFromDate(options.arrival, options.timeZone);
+    } else if (stop.ScheduledMinutes != null) {
+      period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
     }
     return `Meal - ${period}`;
   }
   if (stop.StopType === "rest") {
     let period: RestPeriod = "Late";
-    if (stop.ScheduledMinutes != null) {
-      period = restPeriodFromLocalMinutes(stop.ScheduledMinutes);
-    } else if (options.arrival && options.timeZone) {
+    if (options.arrival && options.timeZone) {
       period = restPeriodFromDate(options.arrival, options.timeZone);
+    } else if (stop.ScheduledMinutes != null) {
+      period = restPeriodFromLocalMinutes(stop.ScheduledMinutes);
     }
     return `Rest - ${period}`;
   }

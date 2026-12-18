@@ -15,7 +15,7 @@ import {
   totalMinutes,
 } from "./cushion";
 import { type Bonus, type Hop, type Snapshot } from "./snapshot";
-import { stopKey } from "./stops";
+import { opsStopTitle, stopKey } from "./stops";
 
 const LEG = 3;
 
@@ -556,6 +556,64 @@ describe("meal/rest display ETA (previous Included departure)", () => {
     etaForRouteItem(withMeal, stopKey(2), now);
     expect(remainingMinutes(withMeal)).toBe(before);
     expect(eta(withMeal, "B", now)?.toISOString()).toBe(bBefore);
+  });
+
+  it("updates meal title period when the stop is listed under a later previous item", () => {
+    // After A (15:00Z = 09:00 CT) → Breakfast. After B (17:00Z + 0 layover =
+    // 11:00 CT) → Lunch. Schedule stays 12:00 Lunch either way; title follows ETA.
+    const afterA = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 20,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const afterB = snapshot({
+      ...afterA,
+      stops: [
+        {
+          ...afterA.stops[0],
+          Ordinal: 50,
+        },
+      ],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    const zone = "America/Chicago";
+    const etaAfterA = etaForRouteItem(afterA, stopKey(2), now);
+    const etaAfterB = etaForRouteItem(afterB, stopKey(2), now);
+    expect(etaAfterA?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
+    expect(etaAfterB?.toISOString()).toBe("2026-12-08T17:00:00.000Z");
+    expect(
+      opsStopTitle(afterA.stops[0], { arrival: etaAfterA, timeZone: zone }),
+    ).toBe("Meal - Breakfast");
+    expect(
+      opsStopTitle(afterB.stops[0], { arrival: etaAfterB, timeZone: zone }),
+    ).toBe("Meal - Lunch");
   });
 
   it("returns no meal clock when the previous row has no display ETA", () => {

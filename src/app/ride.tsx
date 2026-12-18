@@ -938,7 +938,7 @@ function IncludedOpsStop({
           longitude: coords.longitude,
         })
       : null;
-  // Title period from schedule; arrival is only a fallback when schedule is null.
+  // Title period follows the display ETA so Up/Down into another window updates it.
   const title = opsStopTitle(stop, { arrival, timeZone });
   return (
     <details className="border-b border-neutral-300 py-1">
