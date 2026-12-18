@@ -11,13 +11,16 @@ import {
   coordsForRouteItem,
   dwellMinutesOnAllStops,
   dwellMinutesOnUnvisitedStops,
-  flankingBonuses,
   gasHopPosition,
   routeItemsOnLeg,
   unvisitedRouteItems,
-  usesHalfwayBonusEta,
+  usesOpsDisplayEta,
   type RouteItem,
 } from "./stops";
+
+function nonNegMinutes(value: number | null | undefined): number {
+  return Math.max(0, value || 0);
+}
 
 export type StopRoute = {
   distanceMiles: number;
@@ -171,7 +174,7 @@ export function remainingMinutes(snapshot: Snapshot): number {
   return Math.round(
     sumTravel(snapshot.remainingHops) +
       unvisitedIncluded(snapshot).reduce(
-        (sum, bonus) => sum + bonus.LayoverMinutes,
+        (sum, bonus) => sum + nonNegMinutes(bonus.LayoverMinutes),
         0,
       ) +
       dwellMinutesOnUnvisitedStops(snapshot),
@@ -182,7 +185,7 @@ export function totalMinutes(snapshot: Snapshot): number {
   return Math.round(
     sumTravel(snapshot.hops) +
       includedOnLeg(snapshot).reduce(
-        (sum, bonus) => sum + bonus.LayoverMinutes,
+        (sum, bonus) => sum + nonNegMinutes(bonus.LayoverMinutes),
         0,
       ) +
       dwellMinutesOnAllStops(snapshot),
@@ -257,7 +260,7 @@ export function plannedRemainingFromUnvisited(snapshot: Snapshot): {
     }
   }
   const layover = unvisited.reduce(
-    (sum, bonus) => sum + bonus.LayoverMinutes,
+    (sum, bonus) => sum + nonNegMinutes(bonus.LayoverMinutes),
     0,
   );
   return {
@@ -425,10 +428,10 @@ export function routeItemDetail(
         runningTravelTimeMinutes += currentRoute.travelTimeMinutes;
       }
       if (i < itemIndex) {
-        runningTravelTimeMinutes += current.bonus.LayoverMinutes || 0;
+        runningTravelTimeMinutes += nonNegMinutes(current.bonus.LayoverMinutes);
       }
     } else if (i < itemIndex) {
-      runningTravelTimeMinutes += current.stop.DwellMinutes || 0;
+      runningTravelTimeMinutes += nonNegMinutes(current.stop.DwellMinutes);
     }
   }
 
@@ -465,9 +468,67 @@ export function etaZoneCoords(
 }
 
 /**
- * Display-only gas ETA: hop mph between flanking bonuses, applied to the
- * estimated miles from the previous bonus to this gas. Does not feed cushion,
- * remaining, or other rally timing math.
+ * Travel minutes the bonus prefix uses for the segment into `next`.
+ * Open hop (next is first unvisited bonus with GPS): remaining GPS hop.
+ * Otherwise: planned Azure minutes between prev and next.
+ */
+function hopTravelForBonusSegment(
+  snapshot: Snapshot,
+  prev: Bonus,
+  next: Bonus,
+): { travelMinutes: number; distanceMiles: number } | null {
+  const first = unvisitedIncluded(snapshot)[0];
+  if (first?.BonusCode === next.BonusCode && snapshot.position != null) {
+    const open = hopTo(snapshot.remainingHops, next.BonusCode);
+    if (open && open.distanceMiles > 0 && open.travelTimeMinutes > 0) {
+      return {
+        travelMinutes: open.travelTimeMinutes,
+        distanceMiles: open.distanceMiles,
+      };
+    }
+  }
+  const planned =
+    hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode) ??
+    hopBetween(snapshot.remainingHops, prev.BonusCode, next.BonusCode);
+  if (!planned || planned.distanceMiles <= 0 || planned.travelTimeMinutes <= 0) {
+    return null;
+  }
+  return {
+    travelMinutes: planned.travelTimeMinutes,
+    distanceMiles: planned.distanceMiles,
+  };
+}
+
+/**
+ * Unvisited ops dwell minutes strictly after bonus A and strictly before
+ * this stop in Included list order. Fields only — never ops ETA clocks.
+ */
+function opsDwellsBetweenBonusAndStop(
+  snapshot: Snapshot,
+  prevBonusCode: string,
+  stopKeyValue: string,
+): number {
+  const items = routeItemsOnLeg(snapshot);
+  const prevIndex = items.findIndex(
+    (entry) =>
+      entry.kind === "bonus" && entry.bonus.BonusCode === prevBonusCode,
+  );
+  const stopIndex = items.findIndex((entry) => entry.key === stopKeyValue);
+  if (prevIndex < 0 || stopIndex < 0 || stopIndex <= prevIndex) return 0;
+  let sum = 0;
+  for (let i = prevIndex + 1; i < stopIndex; i++) {
+    const entry = items[i];
+    if (entry.kind === "stop" && !entry.stop.Visited) {
+      sum += nonNegMinutes(entry.stop.DwellMinutes);
+    }
+  }
+  return sum;
+}
+
+/**
+ * Display-only gas ETA: departure(A) + mileFraction × hopTravel(A→B) +
+ * unvisited ops dwells strictly between A and this gas. Never feeds cushion,
+ * remaining, totals, or bonus ETAs.
  */
 export function estimateGasEta(
   snapshot: Snapshot,
@@ -482,14 +543,26 @@ export function estimateGasEta(
   const prevArrival = eta(snapshot, pos.prev.BonusCode, now);
   if (!prevArrival) return null;
 
-  // mph = distance / hours; minutes = miles / mph * 60
-  //      = miles * travelMinutes / hopMiles
-  const travelMinutes =
-    (pos.milesFromPrev / pos.hop.distanceMiles) * pos.hop.travelTimeMinutes;
+  const hop = hopTravelForBonusSegment(snapshot, pos.prev, pos.next);
+  if (!hop) return null;
+
+  // Prefer planned miles-from-prev against the hop the prefix uses; fall
+  // back to the placement fraction when distances differ (open GPS hop).
+  const fraction =
+    hop.distanceMiles === pos.hop.distanceMiles
+      ? Math.min(1, Math.max(0, pos.fraction))
+      : Math.min(1, Math.max(0, pos.milesFromPrev / hop.distanceMiles));
+
+  const dwellBefore = opsDwellsBetweenBonusAndStop(
+    snapshot,
+    pos.prev.BonusCode,
+    key,
+  );
   return new Date(
     prevArrival.getTime() +
-      (pos.prev.LayoverMinutes || 0) * 60 * 1000 +
-      travelMinutes * 60 * 1000,
+      nonNegMinutes(pos.prev.LayoverMinutes) * 60 * 1000 +
+      fraction * hop.travelMinutes * 60 * 1000 +
+      dwellBefore * 60 * 1000,
   );
 }
 
@@ -506,77 +579,30 @@ export function eta(snapshot: Snapshot, bonusCode: string, now: Date): Date | nu
   return etaForRouteItem(snapshot, `bonus:${bonusCode}`, now);
 }
 
-/**
- * Unvisited gas stops on the same bonus hop that sit before `key`.
- * Meal/rest ETAs read these. Gas ETAs never call back into this path.
- */
-function gasesBeforeOnHop(
+function previousUnvisitedItem(
   snapshot: Snapshot,
   key: string,
-  prevCode: string,
-  nextCode: string,
-): { key: string; dwellMinutes: number }[] {
-  const items = routeItemsOnLeg(snapshot);
+): RouteItem | null {
+  const items = unvisitedRouteItems(snapshot);
   const index = items.findIndex((entry) => entry.key === key);
-  if (index < 0) return [];
-  const gases: { key: string; dwellMinutes: number }[] = [];
-  for (let i = 0; i < index; i++) {
-    const entry = items[i];
-    if (entry.kind !== "stop" || entry.stop.StopType !== "gas") continue;
-    if (entry.stop.Visited) continue;
-    const flanks = flankingBonuses(snapshot, entry.key);
-    if (
-      flanks.prev?.BonusCode !== prevCode ||
-      flanks.next?.BonusCode !== nextCode
-    ) {
-      continue;
-    }
-    gases.push({
-      key: entry.key,
-      dwellMinutes: entry.stop.DwellMinutes || 0,
-    });
-  }
-  return gases;
+  if (index <= 0) return null;
+  return items[index - 1] ?? null;
 }
 
-/** Next unvisited gas in list order, stopping at the next bonus. */
-function nextListedGasKey(snapshot: Snapshot, key: string): string | null {
-  const items = routeItemsOnLeg(snapshot);
-  const index = items.findIndex((entry) => entry.key === key);
-  if (index < 0) return null;
-  for (let i = index + 1; i < items.length; i++) {
-    const entry = items[i];
-    if (entry.kind === "bonus") return null;
-    if (
-      entry.kind === "stop" &&
-      entry.stop.StopType === "gas" &&
-      !entry.stop.Visited
-    ) {
-      return entry.key;
-    }
-  }
-  return null;
-}
-
-/**
- * A meal/rest listed before a gas must show an earlier ETA than that gas.
- * Gas ETAs stay bonus-hop only; this only reads them.
- */
-function beforeFollowingGas(
+/** Display ETA for any unvisited Included row (ops clocks are views only). */
+function displayEtaForItem(
   snapshot: Snapshot,
-  key: string,
+  item: RouteItem,
   now: Date,
-  milesToEmpty: number | undefined,
-  arrivalMs: number,
-  anchorMs: number,
-): Date {
-  const gasKey = nextListedGasKey(snapshot, key);
-  if (!gasKey) return new Date(arrivalMs);
-  const gasEta = estimateGasEta(snapshot, gasKey, now, milesToEmpty);
-  if (!gasEta || arrivalMs < gasEta.getTime()) return new Date(arrivalMs);
-  const capMs = gasEta.getTime();
-  const startMs = Math.min(anchorMs, capMs);
-  return new Date(startMs + (capMs - startMs) / 2);
+  milesToEmpty?: number,
+): Date | null {
+  if (item.kind === "bonus") {
+    return eta(snapshot, item.bonus.BonusCode, now);
+  }
+  if (item.stop.StopType === "gas") {
+    return estimateGasEta(snapshot, item.key, now, milesToEmpty);
+  }
+  return etaForRouteItem(snapshot, item.key, now, milesToEmpty);
 }
 
 export function etaForRouteItem(
@@ -588,79 +614,29 @@ export function etaForRouteItem(
   const window = legWindow(snapshot, now);
   if (!window) return null;
 
-  // Meal/rest ETA. Gas times come from estimateGasEta (bonus hop only) and
-  // are never recomputed from meal/rest, so the two displays cannot recurse.
-  // Halfway along the bonus hop, plus dwell of gases already listed before
-  // it. A gas listed after this stop caps the result: the meal/rest is placed
-  // halfway from the previous anchor to that gas, so it stays earlier.
-  const item =
-    unvisitedRouteItems(snapshot).find((entry) => entry.key === key) ??
-    routeItemsOnLeg(snapshot).find((entry) => entry.key === key);
-  if (item?.kind === "stop" && usesHalfwayBonusEta(item.stop.StopType)) {
-    const { prev, next } = flankingBonuses(snapshot, key);
-    if (prev && next) {
-      const prevArrival = eta(snapshot, prev.BonusCode, now);
-      const hop =
-        hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode) ??
-        hopBetween(snapshot.remainingHops, prev.BonusCode, next.BonusCode);
-      if (prevArrival && hop) {
-        const gasesBefore = gasesBeforeOnHop(
-          snapshot,
-          key,
-          prev.BonusCode,
-          next.BonusCode,
-        );
-        const dwellMs =
-          gasesBefore.reduce((sum, gas) => sum + gas.dwellMinutes, 0) *
-          60 *
-          1000;
-        const prevDeparture =
-          prevArrival.getTime() + (prev.LayoverMinutes || 0) * 60 * 1000;
-        let anchorMs = prevDeparture + dwellMs;
-        const lastGas = gasesBefore[gasesBefore.length - 1];
-        if (lastGas) {
-          const gasEta = estimateGasEta(
-            snapshot,
-            lastGas.key,
-            now,
-            milesToEmpty,
-          );
-          if (gasEta) {
-            const floorMs = gasEta.getTime() + dwellMs;
-            if (floorMs > anchorMs) anchorMs = floorMs;
-          }
-        }
-        let arrivalMs =
-          prevDeparture + (hop.travelTimeMinutes / 2) * 60 * 1000 + dwellMs;
-        if (anchorMs > arrivalMs) arrivalMs = anchorMs;
-        return beforeFollowingGas(
-          snapshot,
-          key,
-          now,
-          milesToEmpty,
-          arrivalMs,
-          anchorMs,
-        );
-      }
-      const nextArrival = eta(snapshot, next.BonusCode, now);
-      if (prevArrival && nextArrival) {
-        const anchorMs =
-          prevArrival.getTime() + (prev.LayoverMinutes || 0) * 60 * 1000;
-        const arrivalMs = (prevArrival.getTime() + nextArrival.getTime()) / 2;
-        return beforeFollowingGas(
-          snapshot,
-          key,
-          now,
-          milesToEmpty,
-          arrivalMs,
-          anchorMs,
-        );
-      }
-    }
+  // Visited rows leave the arrival walk — no frozen ops clock.
+  const item = unvisitedRouteItems(snapshot).find((entry) => entry.key === key);
+  if (!item) return null;
+
+  // Meal/rest display ETA = previous Included item’s ETA + that item’s
+  // layover (bonus) or dwell (ops). Info only; never feeds the prefix.
+  if (item.kind === "stop" && usesOpsDisplayEta(item.stop.StopType)) {
+    const prev = previousUnvisitedItem(snapshot, key);
+    if (!prev) return null;
+    const prevEta = displayEtaForItem(snapshot, prev, now, milesToEmpty);
+    if (!prevEta) return null;
+    const addMinutes =
+      prev.kind === "bonus"
+        ? nonNegMinutes(prev.bonus.LayoverMinutes)
+        : nonNegMinutes(prev.stop.DwellMinutes);
+    return new Date(prevEta.getTime() + addMinutes * 60 * 1000);
   }
 
+  // Bonus (and any non-meal/rest key): itemized unvisited prefix cut at arrival.
   const route = routeItemDetail(snapshot, key);
   if (!route) return null;
   const refTime = new Date(window.referenceTime);
-  return new Date(refTime.getTime() + route.runningTravelTimeMinutes * 60 * 1000);
+  return new Date(
+    refTime.getTime() + route.runningTravelTimeMinutes * 60 * 1000,
+  );
 }

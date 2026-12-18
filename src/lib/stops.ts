@@ -150,31 +150,34 @@ export function restPeriodFromDate(date: Date, timeZone: string): RestPeriod {
   return restPeriodFromLocalMinutes(localMinutesInZone(date, timeZone));
 }
 
-/** Meal/rest use halfway ETA between flanking bonuses. */
-export function usesHalfwayBonusEta(stopType: StopType): boolean {
+/** Meal/rest show a display ETA from the previous Included item. */
+export function usesOpsDisplayEta(stopType: StopType): boolean {
   return stopType === "meal" || stopType === "rest";
 }
 
-/** Title for an ops stop; meals/rests include time-of-day labels. */
+/**
+ * Title for an ops stop; meals/rests include time-of-day labels.
+ * Period comes from scheduled minutes first (not the display ETA line).
+ */
 export function opsStopTitle(
   stop: OpsStop,
   options: { arrival?: Date | null; timeZone?: string | null } = {},
 ): string {
   if (stop.StopType === "meal") {
     let period: MealPeriod = "Lunch";
-    if (options.arrival && options.timeZone) {
-      period = mealPeriodFromDate(options.arrival, options.timeZone);
-    } else if (stop.ScheduledMinutes != null) {
+    if (stop.ScheduledMinutes != null) {
       period = mealPeriodFromLocalMinutes(stop.ScheduledMinutes);
+    } else if (options.arrival && options.timeZone) {
+      period = mealPeriodFromDate(options.arrival, options.timeZone);
     }
     return `Meal - ${period}`;
   }
   if (stop.StopType === "rest") {
     let period: RestPeriod = "Late";
-    if (options.arrival && options.timeZone) {
-      period = restPeriodFromDate(options.arrival, options.timeZone);
-    } else if (stop.ScheduledMinutes != null) {
+    if (stop.ScheduledMinutes != null) {
       period = restPeriodFromLocalMinutes(stop.ScheduledMinutes);
+    } else if (options.arrival && options.timeZone) {
+      period = restPeriodFromDate(options.arrival, options.timeZone);
     }
     return `Rest - ${period}`;
   }
@@ -380,7 +383,7 @@ export function coordsForRouteItem(
       if (coords) return coords;
     }
   }
-  if (usesHalfwayBonusEta(item.stop.StopType)) {
+  if (usesOpsDisplayEta(item.stop.StopType)) {
     const { prev, next } = flankingBonuses(snapshot, item.key);
     if (prev && next) {
       const mid = midpointCoords(prev, next);
@@ -960,12 +963,12 @@ function swapRouteItemOrdinals(
 export function dwellMinutesOnUnvisitedStops(snapshot: Snapshot): number {
   return stopsOnLeg(snapshot)
     .filter((stop) => !stop.Visited)
-    .reduce((sum, stop) => sum + stop.DwellMinutes, 0);
+    .reduce((sum, stop) => sum + Math.max(0, stop.DwellMinutes || 0), 0);
 }
 
 export function dwellMinutesOnAllStops(snapshot: Snapshot): number {
   return stopsOnLeg(snapshot).reduce(
-    (sum, stop) => sum + stop.DwellMinutes,
+    (sum, stop) => sum + Math.max(0, stop.DwellMinutes || 0),
     0,
   );
 }

@@ -306,15 +306,16 @@ describe("stop detail", () => {
   });
 });
 
-describe("meal/rest halfway ETA", () => {
-  function midwayRide(stopType: "meal" | "rest", stopId: number) {
-    return snapshot({
+describe("meal/rest display ETA (previous Included departure)", () => {
+  it("is previous bonus ETA + that bonus’s layover", () => {
+    // A at 15:00, layover 10 → meal at 15:10. Rest same rule after B.
+    const ride = snapshot({
       bonuses: [
         bonus({
           BonusCode: "A",
           BonusID: 1,
           Ordinal: 10,
-          LayoverMinutes: 0,
+          LayoverMinutes: 10,
           Latitude: 41,
           Longitude: -91,
         }),
@@ -322,69 +323,33 @@ describe("meal/rest halfway ETA", () => {
           BonusCode: "B",
           BonusID: 2,
           Ordinal: 30,
-          LayoverMinutes: 10,
+          LayoverMinutes: 5,
           Latitude: 42,
           Longitude: -90,
-        }),
-        bonus({
-          BonusCode: "C",
-          BonusID: 3,
-          Ordinal: 50,
-          LayoverMinutes: 0,
-          Points: 0,
-          Latitude: 44,
-          Longitude: -88,
         }),
       ],
       stops: [
         {
-          StopId: 1,
+          StopId: 2,
           Leg: LEG,
-          StopType: "gas",
+          StopType: "meal",
           Ordinal: 20,
-          DwellMinutes: 10,
+          DwellMinutes: 45,
           Visited: false,
-          ScheduledMinutes: null,
-        },
-        {
-          StopId: stopId,
-          Leg: LEG,
-          StopType: stopType,
-          Ordinal: 40,
-          DwellMinutes: stopType === "meal" ? 30 : 360,
-          Visited: false,
-          ScheduledMinutes: stopType === "meal" ? 12 * 60 : 22 * 60 + 30,
+          ScheduledMinutes: 12 * 60,
         },
       ],
-      hops: [
-        hop("START_PAD", "A", 0, 0),
-        hop("A", "B", 60, 100),
-        hop("B", "C", 60, 100),
-      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 60, 100)],
     });
-  }
-
-  it("is halfway along the prev→next bonus hop for meals, skipping gas neighbors", () => {
-    const ride = midwayRide("meal", 2);
     const now = new Date("2026-12-08T14:00:00.000Z");
-    // A at start, gas dwell 10, hop A→B 60 → B at 16:10Z; + layover 10 + half of B→C (30)
-    expect(eta(ride, "B", now)?.toISOString()).toBe("2026-12-08T16:10:00.000Z");
+    expect(eta(ride, "A", now)?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
     expect(etaForRouteItem(ride, stopKey(2), now)?.toISOString()).toBe(
-      "2026-12-08T16:50:00.000Z",
+      "2026-12-08T15:10:00.000Z",
     );
   });
 
-  it("uses the same halfway rule for rest stops", () => {
-    const ride = midwayRide("rest", 3);
-    const now = new Date("2026-12-08T14:00:00.000Z");
-    expect(etaForRouteItem(ride, stopKey(3), now)?.toISOString()).toBe(
-      "2026-12-08T16:50:00.000Z",
-    );
-  });
-
-  it("adds earlier gas dwell on the same hop and never lands before that gas", () => {
-    // A→B is 120 miles / 120 min. Miles-to-empty 40 places gas at 40 miles
-    // (40 min). Meal halfway is 60 min, plus the 10 min gas dwell → 70 min.
+  it("is previous ops ETA + that stop’s dwell (gas then meal)", () => {
+    // Gas at 40 min after A (15:40). Meal = gas ETA + 10 dwell → 15:50.
     const ride = snapshot({
       bonuses: [
         bonus({
@@ -427,70 +392,15 @@ describe("meal/rest halfway ETA", () => {
       hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
     });
     const now = new Date("2026-12-08T14:00:00.000Z");
-    expect(eta(ride, "A", now)?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
     expect(estimateGasEta(ride, stopKey(1), now, 40)?.toISOString()).toBe(
       "2026-12-08T15:40:00.000Z",
     );
     expect(etaForRouteItem(ride, stopKey(2), now, 40)?.toISOString()).toBe(
-      "2026-12-08T16:10:00.000Z",
+      "2026-12-08T15:50:00.000Z",
     );
   });
 
-  it("does not let a meal ETA move the gas ETA", () => {
-    const ride = snapshot({
-      bonuses: [
-        bonus({
-          BonusCode: "A",
-          BonusID: 1,
-          Ordinal: 10,
-          LayoverMinutes: 0,
-          Latitude: 41,
-          Longitude: -91,
-        }),
-        bonus({
-          BonusCode: "B",
-          BonusID: 2,
-          Ordinal: 40,
-          LayoverMinutes: 0,
-          Latitude: 42,
-          Longitude: -90,
-        }),
-      ],
-      stops: [
-        {
-          StopId: 1,
-          Leg: LEG,
-          StopType: "gas",
-          Ordinal: 20,
-          DwellMinutes: 10,
-          Visited: false,
-          ScheduledMinutes: null,
-        },
-        {
-          StopId: 2,
-          Leg: LEG,
-          StopType: "meal",
-          Ordinal: 30,
-          DwellMinutes: 45,
-          Visited: false,
-          ScheduledMinutes: 12 * 60,
-        },
-      ],
-      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
-    });
-    const now = new Date("2026-12-08T14:00:00.000Z");
-    const withoutMeal = snapshot({
-      ...ride,
-      stops: ride.stops.filter((stop) => stop.StopType === "gas"),
-    });
-    expect(estimateGasEta(ride, stopKey(1), now, 40)?.toISOString()).toBe(
-      estimateGasEta(withoutMeal, stopKey(1), now, 40)?.toISOString(),
-    );
-  });
-
-  it("holds a meal until after a gas that is past the hop midpoint", () => {
-    // Gas at 90 miles (90 min) is after the 60 min midpoint, but it is listed
-    // before the meal, so the meal waits for that gas plus its dwell.
+  it("uses the same previous-item rule for rest stops", () => {
     const ride = snapshot({
       bonuses: [
         bonus({
@@ -541,10 +451,9 @@ describe("meal/rest halfway ETA", () => {
     );
   });
 
-  it("keeps a meal before a gas that follows it on the same hop", () => {
-    // Moved above the gas. Full-hop midpoint would be 60 min (16:00), which
-    // is after the gas at 40 min (15:40). Place the meal halfway from A to
-    // that gas instead.
+  it("keeps list order when meal sits above gas (meal dwell feeds gas clock)", () => {
+    // Meal = A departure 15:00. Gas = A dep + 40 min + meal dwell 45 → 16:25.
+    // No clamp of gas/bonus up to the meal clock.
     const ride = snapshot({
       bonuses: [
         bonus({
@@ -587,19 +496,17 @@ describe("meal/rest halfway ETA", () => {
       hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
     });
     const now = new Date("2026-12-08T14:00:00.000Z");
-    const gasEta = estimateGasEta(ride, stopKey(1), now, 40);
     const mealEta = etaForRouteItem(ride, stopKey(2), now, 40);
-    expect(gasEta?.toISOString()).toBe("2026-12-08T15:40:00.000Z");
-    expect(mealEta?.toISOString()).toBe("2026-12-08T15:20:00.000Z");
-    expect(mealEta && gasEta && mealEta.getTime() < gasEta.getTime()).toBe(
+    const gasEta = estimateGasEta(ride, stopKey(1), now, 40);
+    expect(mealEta?.toISOString()).toBe("2026-12-08T15:00:00.000Z");
+    expect(gasEta?.toISOString()).toBe("2026-12-08T16:25:00.000Z");
+    expect(mealEta && gasEta && mealEta.getTime() <= gasEta.getTime()).toBe(
       true,
     );
   });
 
-  it("stays before the gas underneath even when the hop midpoint is later", () => {
-    // 400 miles in 400 min. First gas at 50 miles (15:50). Hop midpoint is
-    // 200 min (18:20), after that gas. Meal is listed first.
-    const ride = snapshot({
+  it("does not let meal/rest ETA clocks change bonus ETAs or remaining", () => {
+    const withMeal = snapshot({
       bonuses: [
         bonus({
           BonusCode: "A",
@@ -612,7 +519,7 @@ describe("meal/rest halfway ETA", () => {
         bonus({
           BonusCode: "B",
           BonusID: 2,
-          Ordinal: 50,
+          Ordinal: 40,
           LayoverMinutes: 0,
           Latitude: 42,
           Longitude: -90,
@@ -626,37 +533,67 @@ describe("meal/rest halfway ETA", () => {
           Ordinal: 20,
           DwellMinutes: 45,
           Visited: false,
-          ScheduledMinutes: 18 * 60,
-        },
-        {
-          StopId: 1,
-          Leg: LEG,
-          StopType: "gas",
-          Ordinal: 30,
-          DwellMinutes: 10,
-          Visited: false,
-          ScheduledMinutes: null,
-        },
-        {
-          StopId: 3,
-          Leg: LEG,
-          StopType: "gas",
-          Ordinal: 40,
-          DwellMinutes: 10,
-          Visited: false,
-          ScheduledMinutes: null,
+          ScheduledMinutes: 12 * 60,
         },
       ],
-      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 400, 400)],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const withoutMeal = snapshot({
+      ...withMeal,
+      stops: [],
     });
     const now = new Date("2026-12-08T14:00:00.000Z");
-    const gasEta = estimateGasEta(ride, stopKey(1), now, 50);
-    const mealEta = etaForRouteItem(ride, stopKey(2), now, 50);
-    expect(gasEta?.toISOString()).toBe("2026-12-08T15:50:00.000Z");
-    expect(mealEta?.toISOString()).toBe("2026-12-08T15:25:00.000Z");
-    expect(mealEta && gasEta && mealEta.getTime() < gasEta.getTime()).toBe(
-      true,
+    // Bonus B includes meal dwell in the prefix (dwell field), so with-meal B is later.
+    expect(eta(withMeal, "B", now)?.toISOString()).toBe(
+      "2026-12-08T17:45:00.000Z",
     );
+    expect(eta(withoutMeal, "B", now)?.toISOString()).toBe(
+      "2026-12-08T17:00:00.000Z",
+    );
+    // Calling the meal clock must not mutate remaining / bonus math.
+    const before = remainingMinutes(withMeal);
+    const bBefore = eta(withMeal, "B", now)?.toISOString();
+    etaForRouteItem(withMeal, stopKey(2), now);
+    expect(remainingMinutes(withMeal)).toBe(before);
+    expect(eta(withMeal, "B", now)?.toISOString()).toBe(bBefore);
+  });
+
+  it("returns no meal clock when the previous row has no display ETA", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: null,
+          Longitude: null,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 30,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 20,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      hops: [hop("A", "B", 60, 100)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(eta(ride, "A", now)).toBeNull();
+    expect(etaForRouteItem(ride, stopKey(2), now)).toBeNull();
   });
 });
 
@@ -700,6 +637,107 @@ describe("estimateGasEta (display-only)", () => {
     // 60 miles at 60 mph → 60 minutes after A
     expect(estimateGasEta(ride, stopKey(7), now, 60)?.toISOString()).toBe(
       "2026-12-08T16:00:00.000Z",
+    );
+  });
+
+  it("adds unvisited ops dwells strictly between the previous bonus and the gas", () => {
+    // Meal above gas: gas = A dep + 40 min travel + 45 meal dwell → 16:25.
+    const ride = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 20,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+        {
+          StopId: 7,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 30,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(estimateGasEta(ride, stopKey(7), now, 40)?.toISOString()).toBe(
+      "2026-12-08T16:25:00.000Z",
+    );
+  });
+
+  it("does not add a meal listed after the gas into the gas clock", () => {
+    const withMealAfter = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          BonusID: 1,
+          Ordinal: 10,
+          LayoverMinutes: 0,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusCode: "B",
+          BonusID: 2,
+          Ordinal: 40,
+          LayoverMinutes: 0,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+      ],
+      stops: [
+        {
+          StopId: 7,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 20,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+        {
+          StopId: 2,
+          Leg: LEG,
+          StopType: "meal",
+          Ordinal: 30,
+          DwellMinutes: 45,
+          Visited: false,
+          ScheduledMinutes: 12 * 60,
+        },
+      ],
+      hops: [hop("START_PAD", "A", 0, 0), hop("A", "B", 120, 120)],
+    });
+    const gasOnly = snapshot({
+      ...withMealAfter,
+      stops: withMealAfter.stops.filter((stop) => stop.StopType === "gas"),
+    });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    expect(estimateGasEta(withMealAfter, stopKey(7), now, 40)?.toISOString()).toBe(
+      estimateGasEta(gasOnly, stopKey(7), now, 40)?.toISOString(),
     );
   });
 

@@ -406,7 +406,7 @@ describe("meal period and title", () => {
     ).toBe("Breakfast");
   });
 
-  it("titles meals with the period and leaves gas plain", () => {
+  it("titles meals from schedule first, not the display ETA line", () => {
     const meal: OpsStop = {
       StopId: 1,
       Leg: LEG,
@@ -417,11 +417,27 @@ describe("meal period and title", () => {
       ScheduledMinutes: 12 * 60,
     };
     expect(opsStopTitle(meal)).toBe("Meal - Lunch");
+    // Arrival would be Dinner in CT; schedule (12:00) still wins → Lunch.
     expect(
       opsStopTitle(meal, {
         arrival: new Date("2026-12-08T23:00:00.000Z"),
         timeZone: "America/Chicago",
       }),
+    ).toBe("Meal - Lunch");
+    expect(
+      opsStopTitle({
+        ...meal,
+        ScheduledMinutes: null,
+      }),
+    ).toBe("Meal - Lunch");
+    expect(
+      opsStopTitle(
+        { ...meal, ScheduledMinutes: null },
+        {
+          arrival: new Date("2026-12-08T23:00:00.000Z"),
+          timeZone: "America/Chicago",
+        },
+      ),
     ).toBe("Meal - Dinner");
     expect(
       opsStopTitle({
@@ -456,7 +472,7 @@ describe("rest period and title", () => {
     ).toBe("Late");
   });
 
-  it("titles rests as Rest - Early|Late", () => {
+  it("titles rests from schedule first, not the display ETA line", () => {
     const rest: OpsStop = {
       StopId: 1,
       Leg: LEG,
@@ -467,11 +483,21 @@ describe("rest period and title", () => {
       ScheduledMinutes: 22 * 60 + 30,
     };
     expect(opsStopTitle(rest)).toBe("Rest - Late");
+    // Arrival would be Early in CT; schedule (22:30) still wins → Late.
     expect(
       opsStopTitle(rest, {
         arrival: new Date("2026-12-08T21:00:00.000Z"),
         timeZone: "America/Chicago",
       }),
+    ).toBe("Rest - Late");
+    expect(
+      opsStopTitle(
+        { ...rest, ScheduledMinutes: null },
+        {
+          arrival: new Date("2026-12-08T21:00:00.000Z"),
+          timeZone: "America/Chicago",
+        },
+      ),
     ).toBe("Rest - Early");
   });
 });

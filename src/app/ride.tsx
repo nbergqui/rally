@@ -71,7 +71,7 @@ import {
   opsStopTitle,
   recalculateOpsStops,
   routeItemsOnLeg,
-  usesHalfwayBonusEta,
+  usesOpsDisplayEta,
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
@@ -920,15 +920,15 @@ function IncludedOpsStop({
   onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
   const stop = item.stop;
-  const showHalfwayEta = usesHalfwayBonusEta(stop.StopType);
+  const showMealRestEta = usesOpsDisplayEta(stop.StopType);
   const showGasEta = stop.StopType === "gas";
-  const arrival = showHalfwayEta
+  const arrival = showMealRestEta
     ? etaForRouteItem(snapshot, item.key, now, milesToEmpty)
     : showGasEta
       ? estimateGasEta(snapshot, item.key, now, milesToEmpty)
       : null;
   const coords =
-    showHalfwayEta || showGasEta
+    showMealRestEta || showGasEta
       ? coordsForRouteItem(snapshot, item, milesToEmpty)
       : null;
   const timeZone =
@@ -938,6 +938,7 @@ function IncludedOpsStop({
           longitude: coords.longitude,
         })
       : null;
+  // Title period from schedule; arrival is only a fallback when schedule is null.
   const title = opsStopTitle(stop, { arrival, timeZone });
   return (
     <details className="border-b border-neutral-300 py-1">
