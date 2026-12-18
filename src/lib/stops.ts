@@ -821,14 +821,21 @@ function rebuildGasPreservingClockStopsWithMiles(
 }
 
 /**
- * For each local calendar day of the leg window, insert a meal/rest only when
- * fewer existing stops of that type remain than days (existing ones are never
- * moved or replaced).
+ * Seed meal/rest for each local calendar day of the leg window.
+ * Only runs when the ride has no meal and no rest stops yet — if any exist,
+ * recalculate leaves them alone (no adds, no edits).
  */
-function insertMissingMealAndRest(
+function seedMealAndRestWhenNoneExist(
   nodes: PlannedNode[],
   snapshot: Snapshot,
 ): PlannedNode[] {
+  const hasMealOrRest = nodes.some(
+    (node) =>
+      node.kind === "stop" &&
+      (node.stopType === "meal" || node.stopType === "rest"),
+  );
+  if (hasMealOrRest) return nodes;
+
   const bonuses = includedOnLeg(snapshot);
   const leg = activeLegRecord(snapshot);
   if (!leg?.StartTime || !leg.CheckpointTime || bonuses.length < 2) {
@@ -843,15 +850,8 @@ function insertMissingMealAndRest(
   const referenceTime = new Date(leg.StartTime);
   const days = legLocalDays(leg.StartTime, leg.CheckpointTime, timeZone);
 
-  const existingMeals = nodes.filter(
-    (node) => node.kind === "stop" && node.stopType === "meal",
-  ).length;
-  const existingRests = nodes.filter(
-    (node) => node.kind === "stop" && node.stopType === "rest",
-  ).length;
-
   let next = nodes;
-  for (const day of days.slice(existingMeals)) {
+  for (const day of days) {
     const mealAt = localDayTimeToUtc(
       day,
       DEFAULT_MEAL_SCHEDULED_MINUTES,
@@ -867,7 +867,7 @@ function insertMissingMealAndRest(
       DEFAULT_MEAL_SCHEDULED_MINUTES,
     );
   }
-  for (const day of days.slice(existingRests)) {
+  for (const day of days) {
     const restAt = localDayTimeToUtc(
       day,
       DEFAULT_REST_SCHEDULED_MINUTES,
@@ -887,16 +887,15 @@ function insertMissingMealAndRest(
 }
 
 /**
- * Recalculate all (UI button): always rebuild gas; keep existing meal/rest in
- * their Included-list positions; only add meal/rest when a leg calendar day
- * is still missing one.
+ * Recalculate all (UI button): always rebuild gas; preserve existing meal/rest
+ * as-is. Seed meal/rest only when the ride has none of either.
  */
 export function recalculateOpsStops(
   snapshot: Snapshot,
   milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
 ): RecalculateStopsResult {
   let nodes = rebuildGasPreservingClockStopsWithMiles(snapshot, milesToEmpty);
-  nodes = insertMissingMealAndRest(nodes, snapshot);
+  nodes = seedMealAndRestWhenNoneExist(nodes, snapshot);
   return packNodes(nodes, snapshot.activeLeg);
 }
 

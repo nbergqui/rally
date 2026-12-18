@@ -321,13 +321,16 @@ describe("recalculateOpsStops", () => {
       ],
     });
     const result = recalculateOpsStops(withMeal, 250);
-    const meal = result.stops.find((stop) => stop.StopType === "meal");
-    expect(meal).toMatchObject({
+    const meals = result.stops.filter((stop) => stop.StopType === "meal");
+    expect(meals).toHaveLength(1);
+    expect(meals[0]).toMatchObject({
       StopId: 99,
       DwellMinutes: 55,
       Visited: true,
       ScheduledMinutes: 12 * 60,
     });
+    // Any existing meal/rest blocks seeding — no rests added either.
+    expect(result.stops.some((stop) => stop.StopType === "rest")).toBe(false);
     const applied = {
       ...withMeal,
       stops: result.stops,
@@ -348,8 +351,7 @@ describe("recalculateOpsStops", () => {
     expect(mealAt).toBeLessThan(midAt);
   });
 
-  it("adds only missing meal/rest days without replacing existing ones", () => {
-    // One meal already present; leg spans multiple local days → fill the rest.
+  it("does not add or change meal/rest when any already exist", () => {
     const withOneMeal = snapshot({
       stops: [
         {
@@ -365,11 +367,42 @@ describe("recalculateOpsStops", () => {
     });
     const result = recalculateOpsStops(withOneMeal, 250);
     const meals = result.stops.filter((stop) => stop.StopType === "meal");
-    expect(meals.length).toBeGreaterThan(1);
-    expect(meals.some((stop) => stop.StopId === 42 && stop.DwellMinutes === 55)).toBe(
-      true,
+    const rests = result.stops.filter((stop) => stop.StopType === "rest");
+    expect(meals).toHaveLength(1);
+    expect(meals[0]).toMatchObject({
+      StopId: 42,
+      DwellMinutes: 55,
+      ScheduledMinutes: 12 * 60,
+    });
+    expect(rests).toHaveLength(0);
+    expect(result.stops.some((stop) => stop.StopType === "gas")).toBe(true);
+  });
+
+  it("does not seed meals when only a rest already exists", () => {
+    const withRest = snapshot({
+      stops: [
+        {
+          StopId: 7,
+          Leg: LEG,
+          StopType: "rest",
+          Ordinal: 25,
+          DwellMinutes: 300,
+          Visited: false,
+          ScheduledMinutes: 22 * 60 + 30,
+        },
+      ],
+    });
+    const result = recalculateOpsStops(withRest, 250);
+    expect(result.stops.filter((stop) => stop.StopType === "meal")).toHaveLength(
+      0,
     );
-    expect(result.stops.some((stop) => stop.StopType === "rest")).toBe(true);
+    expect(result.stops.filter((stop) => stop.StopType === "rest")).toEqual([
+      expect.objectContaining({
+        StopId: 7,
+        DwellMinutes: 300,
+        ScheduledMinutes: 22 * 60 + 30,
+      }),
+    ]);
   });
 });
 
