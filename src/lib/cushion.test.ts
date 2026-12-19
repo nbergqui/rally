@@ -272,27 +272,112 @@ describe("stop detail", () => {
     ],
   });
 
-  it("uses the GPS hop for the first unvisited stop and the planned hop after that", () => {
+  it("uses the remaining chain for every unvisited hop after a visit (GPS→first, then unvisited→unvisited)", () => {
     expect(stopRoute(ride, "B")).toEqual({
       distanceMiles: 5,
       travelTimeMinutes: 5,
       runningDistanceMiles: 5,
       runningTravelTimeMinutes: 5,
     });
+    // Must use remaining B→C (25), not planned A→B / B→C mix (20).
     expect(stopRoute(ride, "C")).toEqual({
-      distanceMiles: 20,
-      travelTimeMinutes: 20,
-      runningDistanceMiles: 26,
-      runningTravelTimeMinutes: 40,
+      distanceMiles: 26,
+      travelTimeMinutes: 25,
+      runningDistanceMiles: 31,
+      runningTravelTimeMinutes: 45,
     });
   });
 
-  it("uses the planned chain for every hop when GPS is missing", () => {
+  it("does not invent from-previous miles out of a visited stop when GPS is missing", () => {
     const parked = { ...ride, position: null, remainingHops: [] };
-    expect(stopRoute(parked, "B")?.travelTimeMinutes).toBe(10);
+    // First unvisited has no inbound hop from another unvisited bonus.
+    expect(stopRoute(parked, "B")).toBeNull();
+    // Later hops still use planned unvisited→unvisited (B→C), not A→B.
     expect(stopRoute(parked, "C")).toMatchObject({
       travelTimeMinutes: 20,
-      runningTravelTimeMinutes: 45,
+      distanceMiles: 20,
+      runningDistanceMiles: 20,
+      runningTravelTimeMinutes: 35,
+    });
+  });
+
+  it("before any visit, uses remaining hops end-to-end when GPS is loaded", () => {
+    const fresh = snapshot({
+      bonuses: [
+        bonus({
+          BonusCode: "A",
+          Ordinal: 1,
+          LayoverMinutes: 5,
+          Latitude: 41,
+          Longitude: -91,
+        }),
+        bonus({
+          BonusID: 2,
+          BonusCode: "B",
+          Ordinal: 2,
+          LayoverMinutes: 15,
+          Latitude: 42,
+          Longitude: -90,
+        }),
+        bonus({
+          BonusID: 3,
+          BonusCode: "C",
+          Ordinal: 3,
+          LayoverMinutes: 20,
+          Latitude: 43,
+          Longitude: -89,
+        }),
+      ],
+      position: { latitude: 40, longitude: -91 },
+      hops: [hop("A", "B", 10, 10.2), hop("B", "C", 20, 20.4)],
+      remainingHops: [
+        hop("CURRENT_LOCATION", "A", 8, 8.2),
+        hop("A", "B", 12, 12.4),
+        hop("B", "C", 22, 22.6),
+      ],
+    });
+    expect(stopRoute(fresh, "A")).toEqual({
+      distanceMiles: 8,
+      travelTimeMinutes: 8,
+      runningDistanceMiles: 8,
+      runningTravelTimeMinutes: 8,
+    });
+    expect(stopRoute(fresh, "B")).toEqual({
+      distanceMiles: 12,
+      travelTimeMinutes: 12,
+      runningDistanceMiles: 21,
+      runningTravelTimeMinutes: 25,
+    });
+    expect(stopRoute(fresh, "C")).toEqual({
+      distanceMiles: 23,
+      travelTimeMinutes: 22,
+      runningDistanceMiles: 43,
+      runningTravelTimeMinutes: 62,
+    });
+  });
+
+  it("folds ops dwell into running totals on the remaining chain", () => {
+    const withGas = {
+      ...ride,
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas" as const,
+          // Same ordinal as B → sorts after the bonus (tie-break).
+          Ordinal: 2,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+    };
+    // Unvisited order: B, gas, C. Running at C = GPS→B + layover B + dwell gas + B→C.
+    expect(stopRoute(withGas, "C")).toEqual({
+      distanceMiles: 26,
+      travelTimeMinutes: 25,
+      runningDistanceMiles: 31,
+      runningTravelTimeMinutes: 55,
     });
   });
 

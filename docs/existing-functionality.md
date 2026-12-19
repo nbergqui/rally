@@ -90,9 +90,9 @@ On an included stop that is not yet visited, has coordinates, and has a matching
 - **From previous.** This hop’s drive time and whole miles.
 - **Running total.** Drive time and miles from the start of the remaining chain through this stop, plus layover on earlier unvisited stops, and not this stop’s own layover.
 
-The first unvisited stop takes its hop from the GPS remaining-route. Later unvisited stops take their hop from the full included chain (the leg whose destination is that bonus), not from the remaining-route list. After a visited stop, “from previous” is the hop out of that visited bonus in the original plan, not a new hop from the previous unvisited stop. The running total mixes the GPS hop to the first unvisited stop with those full-plan hops.
+Unvisited “from previous” and running totals follow the remaining chain: GPS→first unvisited bonus when a position is loaded, then hops between consecutive unvisited bonuses (`remainingHops` when present, otherwise planned `hops` between those same bonuses). After a visit, hops that leave a visited stop are not used.
 
-If GPS is missing, every hop, including the first, comes from the full included chain.
+If GPS is missing, the first unvisited bonus uses a planned inbound hop only when that hop does not leave a visited included stop (e.g. a start pad); otherwise detail is blank. Later unvisited bonuses use planned hops between consecutive unvisited bonuses only.
 
 ## Checklist
 
@@ -195,7 +195,7 @@ These are what the code does. A rewrite should treat them as current behavior, n
 - Location is sampled once per page load. There is no tracking and no refresh.
 - If GPS fails, remaining drive time and distance are zero and the cushion ignores the ride.
 - Remaining time charges a layover at every unvisited stop, including the checkpoint bonus. The ETA on a stop does not charge that stop’s layover.
-- After a stop is marked visited, later “from previous” figures still come from the original included chain, so they can depart from the visited stop rather than from the rider.
+- After a stop is marked visited, later “from previous” and running totals follow the remaining GPS→unvisited chain (or unvisited→unvisited planned hops when GPS is missing), not hops out of the visited stop.
 - A skipped or failed maps hop is dropped. Totals get smaller, and the cushion gets more optimistic.
 - Drive time is a car route with live traffic, cached forever, keyed only by the coordinates.
 - Leg start and checkpoint cannot be edited in the app. Neither can bonus identity, points, coordinates, hours, description, or which leg a bonus is on.

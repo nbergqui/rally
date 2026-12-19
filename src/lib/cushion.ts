@@ -381,11 +381,68 @@ function firstUnvisitedBonusIndex(unvisited: RouteItem[]): number {
   return unvisited.findIndex((item) => item.kind === "bonus");
 }
 
+function leavesVisitedIncluded(
+  snapshot: Snapshot,
+  fromBonusCode: string,
+): boolean {
+  return includedOnLeg(snapshot).some(
+    (bonus) => bonus.BonusCode === fromBonusCode && bonus.Visited,
+  );
+}
+
+/**
+ * Inbound hop for an unvisited bonus along the remaining chain:
+ * GPS→first unvisited when a position is loaded; otherwise the hop from the
+ * previous unvisited bonus (prefer `remainingHops`, then planned `hops`).
+ * Never uses a hop that leaves a visited included stop.
+ */
+function hopIntoUnvisitedBonus(
+  snapshot: Snapshot,
+  unvisited: RouteItem[],
+  bonusIndex: number,
+): Hop | undefined {
+  const item = unvisited[bonusIndex];
+  if (!item || item.kind !== "bonus") return undefined;
+
+  const firstBonusIndex = firstUnvisitedBonusIndex(unvisited);
+  if (snapshot.position != null && bonusIndex === firstBonusIndex) {
+    return hopTo(snapshot.remainingHops, item.bonus.BonusCode);
+  }
+
+  let previousBonusCode: string | null = null;
+  for (let i = bonusIndex - 1; i >= 0; i--) {
+    const prior = unvisited[i];
+    if (prior.kind === "bonus") {
+      previousBonusCode = prior.bonus.BonusCode;
+      break;
+    }
+  }
+  if (previousBonusCode) {
+    return (
+      hopBetween(
+        snapshot.remainingHops,
+        previousBonusCode,
+        item.bonus.BonusCode,
+      ) ??
+      hopBetween(snapshot.hops, previousBonusCode, item.bonus.BonusCode)
+    );
+  }
+
+  // First unvisited, no GPS: allow a planned inbound hop (e.g. START_PAD→A)
+  // only when it does not leave a visited included bonus.
+  const planned = hopTo(snapshot.hops, item.bonus.BonusCode);
+  if (!planned || leavesVisitedIncluded(snapshot, planned.fromBonusCode)) {
+    return undefined;
+  }
+  return planned;
+}
+
 /**
  * Per-item hop detail for bonuses and ops stops. Ops stops are zero-distance
  * placeholders: travel/miles on the item itself are 0; running totals include
- * prior bonus hops plus prior layovers/dwells. The first unvisited *bonus*
- * uses the GPS hop when a position is loaded.
+ * prior bonus hops plus prior layovers/dwells. After a visit, every unvisited
+ * bonus hop comes from the remaining chain (GPS→first, then unvisited→unvisited),
+ * not from planned hops that leave visited stops.
  */
 export function routeItemDetail(
   snapshot: Snapshot,
@@ -396,18 +453,13 @@ export function routeItemDetail(
   if (itemIndex === -1) return null;
 
   const item = unvisited[itemIndex];
-  const firstBonusIndex = firstUnvisitedBonusIndex(unvisited);
 
   let legDistance = 0;
   let legTravel = 0;
 
   if (item.kind === "bonus") {
     if (!item.bonus.Latitude || !item.bonus.Longitude) return null;
-    const useGps =
-      snapshot.position != null && itemIndex === firstBonusIndex;
-    const route = useGps
-      ? hopTo(snapshot.remainingHops, item.bonus.BonusCode)
-      : hopTo(snapshot.hops, item.bonus.BonusCode);
+    const route = hopIntoUnvisitedBonus(snapshot, unvisited, itemIndex);
     if (!route) return null;
     legDistance = route.distanceMiles;
     legTravel = route.travelTimeMinutes;
@@ -418,11 +470,7 @@ export function routeItemDetail(
   for (let i = 0; i <= itemIndex; i++) {
     const current = unvisited[i];
     if (current.kind === "bonus") {
-      const useGps =
-        snapshot.position != null && i === firstBonusIndex;
-      const currentRoute = useGps
-        ? hopTo(snapshot.remainingHops, current.bonus.BonusCode)
-        : hopTo(snapshot.hops, current.bonus.BonusCode);
+      const currentRoute = hopIntoUnvisitedBonus(snapshot, unvisited, i);
       if (currentRoute) {
         runningDistanceMiles += currentRoute.distanceMiles;
         runningTravelTimeMinutes += currentRoute.travelTimeMinutes;
@@ -488,8 +536,8 @@ function hopTravelForBonusSegment(
     }
   }
   const planned =
-    hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode) ??
-    hopBetween(snapshot.remainingHops, prev.BonusCode, next.BonusCode);
+    hopBetween(snapshot.remainingHops, prev.BonusCode, next.BonusCode) ??
+    hopBetween(snapshot.hops, prev.BonusCode, next.BonusCode);
   if (!planned || planned.distanceMiles <= 0 || planned.travelTimeMinutes <= 0) {
     return null;
   }
