@@ -81,6 +81,34 @@ export function nextRouteItem(snapshot: Snapshot): RouteItem | null {
   return unvisitedRouteItems(snapshot)[0] ?? null;
 }
 
+/** Most recently visited Included item in route order (bonus or ops). */
+export function lastVisitedRouteItem(snapshot: Snapshot): RouteItem | null {
+  let last: RouteItem | null = null;
+  for (const item of routeItemsOnLeg(snapshot)) {
+    const visited =
+      item.kind === "bonus" ? item.bonus.Visited : item.stop.Visited;
+    if (visited) last = item;
+  }
+  return last;
+}
+
+/** In-order visit control: Visit on next unvisited, Return on last visited. */
+export type VisitControl = "visit" | "return";
+
+export function visitControlFor(
+  snapshot: Snapshot,
+  key: string,
+): VisitControl | null {
+  if (nextRouteItem(snapshot)?.key === key) return "visit";
+  if (lastVisitedRouteItem(snapshot)?.key === key) return "return";
+  return null;
+}
+
+/** True when this row shows Visit or Return. */
+export function canToggleVisited(snapshot: Snapshot, key: string): boolean {
+  return visitControlFor(snapshot, key) != null;
+}
+
 export function defaultDwellMinutes(type: StopType): number {
   switch (type) {
     case "gas":

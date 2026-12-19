@@ -238,10 +238,36 @@ describe("snapshot edits", () => {
   });
 
   it("leaves the visited flag set when the bonus is excluded", () => {
-    const visited = setVisited(start, "MID", true);
-    const excluded = setInclude(visited, "MID", false);
+    const visitedStart = setVisited(start, "START", true);
+    const visitedMid = setVisited(visitedStart, "MID", true);
+    const excluded = setInclude(visitedMid, "MID", false);
     const bonus = excluded.bonuses.find((item) => item.BonusCode === "MID");
     expect(bonus).toMatchObject({ Include: false, Visited: true });
+  });
+
+  it("only marks visited in included order (next unvisited)", () => {
+    expect(setVisited(start, "MID", true)).toBe(start);
+    const afterStart = setVisited(start, "START", true);
+    expect(
+      afterStart.bonuses.find((item) => item.BonusCode === "START")?.Visited,
+    ).toBe(true);
+    expect(setVisited(afterStart, "END", true)).toBe(afterStart);
+    const afterMid = setVisited(afterStart, "MID", true);
+    expect(
+      afterMid.bonuses.find((item) => item.BonusCode === "MID")?.Visited,
+    ).toBe(true);
+  });
+
+  it("only clears visited on the last visited item", () => {
+    const both = setVisited(setVisited(start, "START", true), "MID", true);
+    expect(setVisited(both, "START", false)).toBe(both);
+    const clearedMid = setVisited(both, "MID", false);
+    expect(
+      clearedMid.bonuses.find((item) => item.BonusCode === "MID")?.Visited,
+    ).toBe(false);
+    expect(
+      clearedMid.bonuses.find((item) => item.BonusCode === "START")?.Visited,
+    ).toBe(true);
   });
 
   it("builds planned hops from included bonuses and remaining hops from unvisited ones", () => {

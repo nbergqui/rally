@@ -162,11 +162,65 @@ function replaceStop(
   return parseSnapshot({ ...snapshot, stops });
 }
 
+/**
+ * Included route order keys (bonuses + ops), matching stops.routeItemsOnLeg.
+ * Kept here so visit setters can enforce in-order without a stops import cycle.
+ */
+function includedRouteVisitKeys(snapshot: Snapshot): {
+  key: string;
+  visited: boolean;
+}[] {
+  const bonuses = includedOnLeg(snapshot).map((bonus) => ({
+    key: `bonus:${bonus.BonusCode}`,
+    ordinal: bonus.Ordinal,
+    kindRank: 0,
+    visited: bonus.Visited,
+  }));
+  const stops = snapshot.stops
+    .filter((stop) => stop.Leg === snapshot.activeLeg)
+    .map((stop) => ({
+      key: `stop:${stop.StopId}`,
+      ordinal: stop.Ordinal,
+      kindRank: 1,
+      visited: stop.Visited,
+    }));
+  return [...bonuses, ...stops]
+    .sort(
+      (a, b) =>
+        a.ordinal - b.ordinal ||
+        a.kindRank - b.kindRank ||
+        a.key.localeCompare(b.key),
+    )
+    .map(({ key, visited }) => ({ key, visited }));
+}
+
+function nextVisitableKey(snapshot: Snapshot): string | null {
+  return (
+    includedRouteVisitKeys(snapshot).find((entry) => !entry.visited)?.key ??
+    null
+  );
+}
+
+function lastVisitedKey(snapshot: Snapshot): string | null {
+  let last: string | null = null;
+  for (const entry of includedRouteVisitKeys(snapshot)) {
+    if (entry.visited) last = entry.key;
+  }
+  return last;
+}
+
+/** In-order only: mark visited solely when this stop is the next unvisited. */
 export function setStopVisited(
   snapshot: Snapshot,
   stopId: number,
   visited: boolean,
 ): Snapshot {
+  const key = `stop:${stopId}`;
+  if (visited) {
+    if (nextVisitableKey(snapshot) !== key) return snapshot;
+  } else if (lastVisitedKey(snapshot) !== key) {
+    return snapshot;
+  }
   return replaceStop(snapshot, stopId, (stop) => ({ ...stop, Visited: visited }));
 }
 
@@ -270,11 +324,18 @@ export function setInclude(
   }));
 }
 
+/** In-order only: mark visited solely when this bonus is the next unvisited. */
 export function setVisited(
   snapshot: Snapshot,
   bonusCode: string,
   visited: boolean,
 ): Snapshot {
+  const key = `bonus:${bonusCode}`;
+  if (visited) {
+    if (nextVisitableKey(snapshot) !== key) return snapshot;
+  } else if (lastVisitedKey(snapshot) !== key) {
+    return snapshot;
+  }
   return replaceBonus(snapshot, bonusCode, (bonus) => ({
     ...bonus,
     Visited: visited,

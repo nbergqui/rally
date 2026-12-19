@@ -72,6 +72,7 @@ import {
   recalculateOpsStops,
   routeItemsOnLeg,
   usesOpsDisplayEta,
+  visitControlFor,
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
@@ -305,8 +306,10 @@ export function Ride({
   }
 
   async function onVisited(bonus: Bonus, visited: boolean) {
+    const previous = snapshotRef.current;
+    const next = setVisited(previous, bonus.BonusCode, visited);
+    if (next === previous) return;
     const rev = ++revision.current;
-    const next = setVisited(snapshotRef.current, bonus.BonusCode, visited);
     publish(next);
     try {
       await persistVisited(bonus.BonusCode, visited);
@@ -373,8 +376,10 @@ export function Ride({
   }
 
   async function onStopVisited(stop: OpsStop, visited: boolean) {
+    const previous = snapshotRef.current;
+    const next = setStopVisited(previous, stop.StopId, visited);
+    if (next === previous) return;
     const rev = ++revision.current;
-    const next = setStopVisited(snapshotRef.current, stop.StopId, visited);
     publish(next);
     try {
       await persistStopVisited(stop.StopId, visited);
@@ -826,6 +831,7 @@ function IncludedBonus({
   const bonus = item.bonus;
   const route = stopRoute(snapshot, bonus.BonusCode);
   const arrival = eta(snapshot, bonus.BonusCode, now);
+  const visitControl = visitControlFor(snapshot, item.key);
   const canUp = showOpsStops
     ? canMoveRouteItem(snapshot, item.key, "up")
     : canMoveUp(snapshot, bonus.BonusCode);
@@ -844,14 +850,6 @@ function IncludedBonus({
           {bonus.Description} | Hours: {bonus.AvailableHours}
         </p>
         <StopLinks bonus={bonus} />
-        <label className="mt-4 flex min-h-11 items-center gap-3">
-          <input
-            type="checkbox"
-            checked={bonus.Visited}
-            onChange={(event) => onVisited(bonus, event.target.checked)}
-          />
-          Visited
-        </label>
         {route ? (
           <p className="mt-4">
             ETA:{" "}
@@ -870,6 +868,15 @@ function IncludedBonus({
           </p>
         ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
+          {visitControl ? (
+            <button
+              type="button"
+              className="min-h-11 border border-neutral-400 px-4"
+              onClick={() => onVisited(bonus, visitControl === "visit")}
+            >
+              {visitControl === "visit" ? "Visit" : "Return"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
@@ -940,6 +947,7 @@ function IncludedOpsStop({
       : null;
   // Title period follows the display ETA so Up/Down into another window updates it.
   const title = opsStopTitle(stop, { arrival, timeZone });
+  const visitControl = visitControlFor(snapshot, item.key);
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
@@ -948,14 +956,6 @@ function IncludedOpsStop({
         {title} | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
-        <label className="flex min-h-11 items-center gap-3">
-          <input
-            type="checkbox"
-            checked={stop.Visited}
-            onChange={(event) => onVisited(stop, event.target.checked)}
-          />
-          Visited
-        </label>
         {arrival && coords ? (
           <p className="mt-4">
             ETA:{" "}
@@ -966,20 +966,15 @@ function IncludedOpsStop({
           </p>
         ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2">
-            Dwell
-            <input
-              type="number"
-              min={0}
-              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
-              value={stop.DwellMinutes}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (!Number.isFinite(value)) return;
-                onDwell(stop, value);
-              }}
-            />
-          </label>
+          {visitControl ? (
+            <button
+              type="button"
+              className="min-h-11 border border-neutral-400 px-4"
+              onClick={() => onVisited(stop, visitControl === "visit")}
+            >
+              {visitControl === "visit" ? "Visit" : "Return"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="min-h-11 min-w-11 border border-neutral-400 px-3 disabled:opacity-40"
@@ -996,6 +991,20 @@ function IncludedOpsStop({
           >
             Down
           </button>
+          <label className="flex items-center gap-2">
+            Dwell
+            <input
+              type="number"
+              min={0}
+              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+              value={stop.DwellMinutes}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (!Number.isFinite(value)) return;
+                onDwell(stop, value);
+              }}
+            />
+          </label>
           <button
             type="button"
             className="min-h-11 border border-red-700 px-3 text-red-700"

@@ -1,6 +1,14 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { type Bonus, type Hop, type Snapshot } from "./snapshot";
 import {
+  setStopVisited,
+  setVisited,
+  type Bonus,
+  type Hop,
+  type OpsStop,
+  type Snapshot,
+} from "./snapshot";
+import {
+  bonusKey,
   coordsForRouteItem,
   DEFAULT_GAS_DWELL_MINUTES,
   DEFAULT_MEAL_DWELL_MINUTES,
@@ -19,8 +27,8 @@ import {
   restPeriodFromLocalMinutes,
   routeItemsOnLeg,
   stopKey,
+  visitControlFor,
 } from "./stops";
-import type { OpsStop } from "./snapshot";
 
 const LEG = 3;
 
@@ -91,6 +99,37 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ...overrides,
   };
 }
+
+describe("visitControlFor (in-order Visit / Return)", () => {
+  it("shows Visit on next unvisited and Return on last visited, including ops", () => {
+    const ride = snapshot({
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 15,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+    });
+    expect(visitControlFor(ride, bonusKey("START"))).toBe("visit");
+    expect(visitControlFor(ride, stopKey(1))).toBeNull();
+    expect(visitControlFor(ride, bonusKey("MID"))).toBeNull();
+
+    const afterStart = setVisited(ride, "START", true);
+    expect(visitControlFor(afterStart, bonusKey("START"))).toBe("return");
+    expect(visitControlFor(afterStart, stopKey(1))).toBe("visit");
+    expect(visitControlFor(afterStart, bonusKey("MID"))).toBeNull();
+
+    const afterGas = setStopVisited(afterStart, 1, true);
+    expect(visitControlFor(afterGas, bonusKey("START"))).toBeNull();
+    expect(visitControlFor(afterGas, stopKey(1))).toBe("return");
+    expect(visitControlFor(afterGas, bonusKey("MID"))).toBe("visit");
+  });
+});
 
 describe("placeGasAlongBonuses", () => {
   beforeEach(() => resetTempStopIdsForTests());
