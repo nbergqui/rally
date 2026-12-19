@@ -65,7 +65,6 @@ import {
 } from "../lib/snapshot";
 import {
   canMoveRouteItem,
-  canToggleVisited,
   coordsForRouteItem,
   DEFAULT_GAS_MILES_TO_EMPTY,
   moveRouteItem,
@@ -73,6 +72,7 @@ import {
   recalculateOpsStops,
   routeItemsOnLeg,
   usesOpsDisplayEta,
+  visitControlFor,
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
@@ -831,7 +831,7 @@ function IncludedBonus({
   const bonus = item.bonus;
   const route = stopRoute(snapshot, bonus.BonusCode);
   const arrival = eta(snapshot, bonus.BonusCode, now);
-  const showVisitedToggle = canToggleVisited(snapshot, item.key);
+  const visitControl = visitControlFor(snapshot, item.key);
   const canUp = showOpsStops
     ? canMoveRouteItem(snapshot, item.key, "up")
     : canMoveUp(snapshot, bonus.BonusCode);
@@ -850,15 +850,14 @@ function IncludedBonus({
           {bonus.Description} | Hours: {bonus.AvailableHours}
         </p>
         <StopLinks bonus={bonus} />
-        {showVisitedToggle ? (
-          <label className="mt-4 flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              checked={bonus.Visited}
-              onChange={(event) => onVisited(bonus, event.target.checked)}
-            />
-            Visited
-          </label>
+        {visitControl ? (
+          <button
+            type="button"
+            className="mt-4 min-h-11 border border-neutral-400 px-4"
+            onClick={() => onVisited(bonus, visitControl === "visit")}
+          >
+            {visitControl === "visit" ? "Visit" : "Return"}
+          </button>
         ) : null}
         {route ? (
           <p className="mt-4">
@@ -948,7 +947,7 @@ function IncludedOpsStop({
       : null;
   // Title period follows the display ETA so Up/Down into another window updates it.
   const title = opsStopTitle(stop, { arrival, timeZone });
-  const showVisitedToggle = canToggleVisited(snapshot, item.key);
+  const visitControl = visitControlFor(snapshot, item.key);
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
@@ -957,15 +956,14 @@ function IncludedOpsStop({
         {title} | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
-        {showVisitedToggle ? (
-          <label className="flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              checked={stop.Visited}
-              onChange={(event) => onVisited(stop, event.target.checked)}
-            />
-            Visited
-          </label>
+        {visitControl ? (
+          <button
+            type="button"
+            className="min-h-11 border border-neutral-400 px-4"
+            onClick={() => onVisited(stop, visitControl === "visit")}
+          >
+            {visitControl === "visit" ? "Visit" : "Return"}
+          </button>
         ) : null}
         {arrival && coords ? (
           <p className="mt-4">

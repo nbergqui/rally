@@ -9,7 +9,6 @@ import {
 } from "./snapshot";
 import {
   bonusKey,
-  canToggleVisited,
   coordsForRouteItem,
   DEFAULT_GAS_DWELL_MINUTES,
   DEFAULT_MEAL_DWELL_MINUTES,
@@ -28,6 +27,7 @@ import {
   restPeriodFromLocalMinutes,
   routeItemsOnLeg,
   stopKey,
+  visitControlFor,
 } from "./stops";
 
 const LEG = 3;
@@ -100,8 +100,8 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   };
 }
 
-describe("canToggleVisited (in-order only)", () => {
-  it("allows only the first unvisited included item, including ops", () => {
+describe("visitControlFor (in-order Visit / Return)", () => {
+  it("shows Visit on next unvisited and Return on last visited, including ops", () => {
     const ride = snapshot({
       stops: [
         {
@@ -115,18 +115,19 @@ describe("canToggleVisited (in-order only)", () => {
         },
       ],
     });
-    expect(canToggleVisited(ride, bonusKey("START"))).toBe(true);
-    expect(canToggleVisited(ride, stopKey(1))).toBe(false);
-    expect(canToggleVisited(ride, bonusKey("MID"))).toBe(false);
+    expect(visitControlFor(ride, bonusKey("START"))).toBe("visit");
+    expect(visitControlFor(ride, stopKey(1))).toBeNull();
+    expect(visitControlFor(ride, bonusKey("MID"))).toBeNull();
 
     const afterStart = setVisited(ride, "START", true);
-    expect(canToggleVisited(afterStart, bonusKey("START"))).toBe(false);
-    expect(canToggleVisited(afterStart, stopKey(1))).toBe(true);
-    expect(canToggleVisited(afterStart, bonusKey("MID"))).toBe(false);
+    expect(visitControlFor(afterStart, bonusKey("START"))).toBe("return");
+    expect(visitControlFor(afterStart, stopKey(1))).toBe("visit");
+    expect(visitControlFor(afterStart, bonusKey("MID"))).toBeNull();
 
     const afterGas = setStopVisited(afterStart, 1, true);
-    expect(canToggleVisited(afterGas, stopKey(1))).toBe(false);
-    expect(canToggleVisited(afterGas, bonusKey("MID"))).toBe(true);
+    expect(visitControlFor(afterGas, bonusKey("START"))).toBeNull();
+    expect(visitControlFor(afterGas, stopKey(1))).toBe("return");
+    expect(visitControlFor(afterGas, bonusKey("MID"))).toBe("visit");
   });
 });
 
