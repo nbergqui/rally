@@ -43,6 +43,7 @@ function bonus(overrides: Partial<Bonus> = {}): Bonus {
 function snapshot(bonuses: Bonus[]): Snapshot {
   return {
     bonuses,
+    stops: [],
     legs: [
       {
         LegId: 1,
