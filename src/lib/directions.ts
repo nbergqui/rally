@@ -4,7 +4,8 @@ const METERS_PER_MILE = 1609.34;
 
 export type RoutePathSummary = {
   distanceInMeters: number;
-  durationTrafficInSeconds: number;
+  /** Non-traffic duration; may be sourced from legacy `durationTrafficInSeconds` cache rows. */
+  durationInSeconds: number;
 };
 
 export function roundStartCoordinate(value: number): number {
@@ -29,6 +30,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/**
+ * Prefer `durationInSeconds` (no-traffic / typical). Fall back to
+ * `durationTrafficInSeconds` so existing RallyDirectionsCache rows still hit
+ * without a bust, purge, key version, or schema migration (F19).
+ */
+function durationInSecondsFrom(properties: Record<string, unknown>): number | null {
+  const durationInSeconds = properties.durationInSeconds;
+  if (typeof durationInSeconds === "number") return durationInSeconds;
+  const durationTrafficInSeconds = properties.durationTrafficInSeconds;
+  if (typeof durationTrafficInSeconds === "number") {
+    return durationTrafficInSeconds;
+  }
+  return null;
+}
+
 /** The 2025-01-01 payload. A Route Directions 1.0 body does not match. */
 export function routePathSummary(value: unknown): RoutePathSummary | null {
   if (!isRecord(value) || !Array.isArray(value.features)) return null;
@@ -37,14 +53,11 @@ export function routePathSummary(value: unknown): RoutePathSummary | null {
     const properties = feature.properties;
     if (properties.type !== "RoutePath") continue;
     const distanceInMeters = properties.distanceInMeters;
-    const durationTrafficInSeconds = properties.durationTrafficInSeconds;
-    if (
-      typeof distanceInMeters !== "number" ||
-      typeof durationTrafficInSeconds !== "number"
-    ) {
+    const durationInSeconds = durationInSecondsFrom(properties);
+    if (typeof distanceInMeters !== "number" || durationInSeconds === null) {
       return null;
     }
-    return { distanceInMeters, durationTrafficInSeconds };
+    return { distanceInMeters, durationInSeconds };
   }
   return null;
 }
@@ -64,7 +77,7 @@ export function trimDirections(value: unknown): string | null {
         properties: {
           type: "RoutePath",
           distanceInMeters: summary.distanceInMeters,
-          durationTrafficInSeconds: summary.durationTrafficInSeconds,
+          durationInSeconds: summary.durationInSeconds,
         },
       },
     ],
@@ -78,7 +91,7 @@ export function hopFromDirections(
   const summary = routePathSummary(value);
   if (!summary) return null;
   const distanceMiles = summary.distanceInMeters / METERS_PER_MILE;
-  const travelTimeMinutes = summary.durationTrafficInSeconds / 60;
+  const travelTimeMinutes = summary.durationInSeconds / 60;
   return {
     fromBonusCode: request.fromBonusCode,
     toBonusCode: request.toBonusCode,
@@ -108,7 +121,7 @@ export function directionsRequestBody(request: HopRequest) {
         properties: { pointIndex: 1, pointType: "waypoint" as const },
       },
     ],
-    optimizeRoute: "fastestWithTraffic" as const,
+    optimizeRoute: "fastestWithoutTraffic" as const,
     routeOutputOptions: ["routePath" as const],
     maxRouteCount: 1,
     travelMode: "driving" as const,
