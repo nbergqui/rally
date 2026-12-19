@@ -81,6 +81,14 @@ export function nextRouteItem(snapshot: Snapshot): RouteItem | null {
   return unvisitedRouteItems(snapshot)[0] ?? null;
 }
 
+/**
+ * Visited is in-order only: the toggle appears solely on the first unvisited
+ * Included item (bonus or ops stop). Already-visited and later rows hide it.
+ */
+export function canToggleVisited(snapshot: Snapshot, key: string): boolean {
+  return nextRouteItem(snapshot)?.key === key;
+}
+
 export function defaultDwellMinutes(type: StopType): number {
   switch (type) {
     case "gas":

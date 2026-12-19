@@ -1,6 +1,15 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { type Bonus, type Hop, type Snapshot } from "./snapshot";
 import {
+  setStopVisited,
+  setVisited,
+  type Bonus,
+  type Hop,
+  type OpsStop,
+  type Snapshot,
+} from "./snapshot";
+import {
+  bonusKey,
+  canToggleVisited,
   coordsForRouteItem,
   DEFAULT_GAS_DWELL_MINUTES,
   DEFAULT_MEAL_DWELL_MINUTES,
@@ -20,7 +29,6 @@ import {
   routeItemsOnLeg,
   stopKey,
 } from "./stops";
-import type { OpsStop } from "./snapshot";
 
 const LEG = 3;
 
@@ -91,6 +99,36 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ...overrides,
   };
 }
+
+describe("canToggleVisited (in-order only)", () => {
+  it("allows only the first unvisited included item, including ops", () => {
+    const ride = snapshot({
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 15,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+    });
+    expect(canToggleVisited(ride, bonusKey("START"))).toBe(true);
+    expect(canToggleVisited(ride, stopKey(1))).toBe(false);
+    expect(canToggleVisited(ride, bonusKey("MID"))).toBe(false);
+
+    const afterStart = setVisited(ride, "START", true);
+    expect(canToggleVisited(afterStart, bonusKey("START"))).toBe(false);
+    expect(canToggleVisited(afterStart, stopKey(1))).toBe(true);
+    expect(canToggleVisited(afterStart, bonusKey("MID"))).toBe(false);
+
+    const afterGas = setStopVisited(afterStart, 1, true);
+    expect(canToggleVisited(afterGas, stopKey(1))).toBe(false);
+    expect(canToggleVisited(afterGas, bonusKey("MID"))).toBe(true);
+  });
+});
 
 describe("placeGasAlongBonuses", () => {
   beforeEach(() => resetTempStopIdsForTests());
