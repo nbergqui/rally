@@ -71,4 +71,6 @@ summary::-webkit-details-marker {
 
 .stop-card > div > :first-child.stop-card-actions {
   margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
