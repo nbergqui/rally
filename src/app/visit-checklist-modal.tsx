@@ -32,10 +32,8 @@ export const checklists: Record<
     title: "Rest",
     items: [
       "Start Clock",
-      "Aux Power Off",
       "Bubbler Off",
       "Bubbler On",
-      "Aux Power On",
       "Picture: Rider's Choice",
       "End Clock",
       "Submit Bonus (Time, Lat, Lon)",
