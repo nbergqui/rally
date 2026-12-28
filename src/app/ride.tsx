@@ -748,29 +748,6 @@ export function Ride({
         </button>
       </section>
 
-      <section className="mt-4">
-        <label className="flex flex-col gap-1 text-base">
-          Auto-refresh GPS
-          <select
-            className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
-            value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              setGpsInterval(value);
-              writeGpsRefreshInterval(value);
-            }}
-          >
-            {GPS_REFRESH_OPTIONS.map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {minutes === 0
-                  ? "Off"
-                  : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </section>
-
       <h2 className="mt-8 text-xl font-semibold">
         Included: {visibleRouteItems.length}
       </h2>
@@ -874,6 +851,29 @@ export function Ride({
         ))}
       </section>
 
+      <section className="mt-10">
+        <label className="flex flex-col gap-1 text-base">
+          Auto-refresh GPS
+          <select
+            className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
+            value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setGpsInterval(value);
+              writeGpsRefreshInterval(value);
+            }}
+          >
+            {GPS_REFRESH_OPTIONS.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes === 0
+                  ? "Off"
+                  : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      </section>
+
       <LegPicker
         snapshot={snapshot}
         onSwitchLeg={onSwitchLeg}
@@ -902,7 +902,7 @@ function LegPicker({
   const canSwitch = draft !== snapshot.activeLeg;
 
   return (
-    <details className="mt-12 border-t border-neutral-300 pt-4 text-neutral-600">
+    <details className="mt-6 border-t border-neutral-300 pt-4 text-neutral-600">
       <summary className="cursor-pointer py-2 text-sm">Change leg</summary>
       <div className="mt-2 space-y-3 pb-4">
         <p className="text-sm">
