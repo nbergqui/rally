@@ -24,12 +24,15 @@ export function readLocalLastPosition(): Position | null {
   }
 }
 
-export function writeLocalLastPosition(position: Position): void {
+export function writeLocalLastPosition(
+  position: Position,
+  capturedAt: string = new Date().toISOString(),
+): void {
   if (typeof window === "undefined") return;
   const payload: StoredPosition = {
     latitude: position.latitude,
     longitude: position.longitude,
-    updatedAt: new Date().toISOString(),
+    updatedAt: capturedAt,
   };
   try {
     window.localStorage.setItem(
