@@ -87,3 +87,55 @@ summary::-webkit-details-marker {
 .stop-card > div > :first-child.stop-card-dwell {
   margin-top: 0;
 }
+
+.visit-checklist-modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: calc(100% - 1.5rem);
+  max-width: 28rem;
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #d4d4d4;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.2);
+}
+
+.visit-checklist-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.visit-checklist-modal:focus {
+  outline: none;
+}
+
+.visit-checklist-modal::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.ride-list > summary {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid #e5e5e5;
+}
+
+.ride-list > summary::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-right: 2px solid #525252;
+  border-bottom: 2px solid #525252;
+  transform: rotate(-45deg);
+}
+
+.ride-list[open] > summary::after {
+  transform: translateY(-2px) rotate(45deg);
+}

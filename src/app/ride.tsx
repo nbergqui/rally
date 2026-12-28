@@ -91,11 +91,13 @@ import {
   opsStopTitle,
   recalculateOpsStops,
   routeItemsOnLeg,
+  stopTypeLabel,
   usesOpsDisplayEta,
   visitControlFor,
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
+import { VisitChecklistModal } from "./visit-checklist-modal";
 
 function writeLegParam(leg: number) {
   const url = new URL(window.location.href);
@@ -152,46 +154,6 @@ function rememberFix(position: Position) {
   void syncPositions();
 }
 
-const checklist = [
-  {
-    title: "Bonus",
-    items: [
-      "Check Rally Book",
-      "Picture: Angle, Distance",
-      "Submit Bonus (Audio, Lat, Lon)",
-      "Pack Flag!",
-    ],
-  },
-  {
-    title: "Meal",
-    items: [
-      "Start Clock",
-      "Picture: Flag, Food, Menu",
-      "End Clock",
-      "Submit Bonus (Time, Lat, Lon)",
-      "Pack Flag!",
-    ],
-  },
-  {
-    title: "Rest",
-    items: [
-      "Start Clock",
-      "Aux Power Off",
-      "Bubbler Off",
-      "Bubbler On",
-      "Aux Power On",
-      "Picture: Rider's Choice",
-      "End Clock",
-      "Submit Bonus (Time, Lat, Lon)",
-    ],
-  },
-  { title: "Gas", items: ["Reset Odometer"] },
-  {
-    title: "All",
-    items: ["Trash", "Snack", "Yeti", "Gear Change", "Helmet Charger"],
-  },
-];
-
 function firstUpcomingKey(snapshot: Snapshot): string | null {
   const first = routeItemsOnLeg(snapshot).find(
     (item) => item.kind === "bonus" && !item.bonus.Visited,
@@ -226,7 +188,10 @@ export function Ride({
       Boolean(current[key]) === open ? current : { ...current, [key]: open },
     );
   }
-  const [checks, setChecks] = useState<Record<string, boolean>>({});
+  const [checks, setChecks] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [checklistKey, setChecklistKey] = useState<string | null>(null);
   const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
   const [showOpsStops, setShowOpsStops] = useState(true);
   const revision = useRef(0);
@@ -732,6 +697,21 @@ export function Ride({
     item.kind === "bonus" ? item.bonus.Visited : item.stop.Visited,
   );
   const available = availableOnLeg(snapshot);
+  const checklistItem =
+    checklistKey == null
+      ? null
+      : (routeItems.find((item) => item.key === checklistKey) ?? null);
+  const checklistStorageKey = `${snapshot.activeLeg}:${checklistKey}`;
+
+  function confirmVisit() {
+    if (!checklistItem) return;
+    setChecklistKey(null);
+    if (checklistItem.kind === "bonus") {
+      void onVisited(checklistItem.bonus, true);
+    } else {
+      void onStopVisited(checklistItem.stop, true);
+    }
+  }
 
   function renderRouteItems(items: RouteItem[]) {
     return items.map((item) =>
@@ -745,7 +725,10 @@ export function Ride({
           now={now}
           showOpsStops={showOpsStops}
           onInclude={onInclude}
-          onVisited={onVisited}
+          onVisited={(bonus, visited) => {
+            if (visited) setChecklistKey(item.key);
+            else void onVisited(bonus, false);
+          }}
           onMove={onMove}
         />
       ) : (
@@ -757,7 +740,10 @@ export function Ride({
           snapshot={snapshot}
           now={now}
           milesToEmpty={milesToEmpty}
-          onVisited={onStopVisited}
+          onVisited={(stop, visited) => {
+            if (visited) setChecklistKey(item.key);
+            else void onStopVisited(stop, false);
+          }}
           onDwell={onStopDwell}
           onRemove={onRemoveStop}
           onMove={onMove}
@@ -794,48 +780,56 @@ export function Ride({
         <p className="mt-3 text-2xl">No stops left</p>
       ) : null}
 
-      <h2 className="mt-8 text-xl font-semibold">
-        Visited: {visitedItems.length}
-      </h2>
-      {visitedItems.length === 0 ? (
-        <p className="mt-2">No visited items.</p>
-      ) : (
-        renderRouteItems(visitedItems)
-      )}
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">
+            Visited: {visitedItems.length}
+          </h2>
+        </summary>
+        {visitedItems.length === 0 ? (
+          <p className="mt-2">No visited items.</p>
+        ) : (
+          renderRouteItems(visitedItems)
+        )}
+      </details>
 
-      <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
-      {available.length === 0 ? (
-        <p className="mt-2">No not included bonuses available.</p>
-      ) : (
-        available.map((bonus) => (
-          <details
-            key={bonus.BonusCode}
-            className="stop-card"
-            data-stop-type="bonus"
-            open={openAvailable === bonus.BonusCode}
-            onToggle={(event) => {
-              const open = event.currentTarget.open;
-              setOpenAvailable(open ? bonus.BonusCode : null);
-            }}
-          >
-            <summary className="cursor-pointer py-3 text-lg">
-              <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
-            </summary>
-            <div className="py-3 text-lg">
-              <div className="stop-card-actions mt-4">
-                <button
-                  type="button"
-                  className="min-h-11 border border-neutral-400 px-4"
-                  onClick={() => onInclude(bonus, true)}
-                >
-                  Add
-                </button>
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">Available: {available.length}</h2>
+        </summary>
+        {available.length === 0 ? (
+          <p className="mt-2">No not included bonuses available.</p>
+        ) : (
+          available.map((bonus) => (
+            <details
+              key={bonus.BonusCode}
+              className="stop-card"
+              data-stop-type="bonus"
+              open={openAvailable === bonus.BonusCode}
+              onToggle={(event) => {
+                const open = event.currentTarget.open;
+                setOpenAvailable(open ? bonus.BonusCode : null);
+              }}
+            >
+              <summary className="cursor-pointer py-3 text-lg">
+                <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
+              </summary>
+              <div className="py-3 text-lg">
+                <div className="stop-card-actions mt-4">
+                  <button
+                    type="button"
+                    className="min-h-11 border border-neutral-400 px-4"
+                    onClick={() => onInclude(bonus, true)}
+                  >
+                    Add
+                  </button>
+                </div>
+                <StopLinks bonus={bonus} />
               </div>
-              <StopLinks bonus={bonus} />
-            </div>
-          </details>
-        ))
-      )}
+            </details>
+          ))
+        )}
+      </details>
 
       <section className="mt-8 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-base">
@@ -859,45 +853,6 @@ export function Ride({
         >
           Recalculate all
         </button>
-      </section>
-
-      <section className="mt-10">
-        <button
-          type="button"
-          className="min-h-11 rounded bg-neutral-800 px-4 text-white"
-          onClick={() => setChecks({})}
-        >
-          Clear Checklist
-        </button>
-        {checklist.map((group) => (
-          <div key={group.title} className="mt-4">
-            <h3 className="text-lg font-semibold">{group.title}</h3>
-            <ul>
-              {group.items.map((item, index) => {
-                const id = `${group.title}-${index}`;
-                const showRule = group.title === "Rest" && item === "Bubbler On";
-                return (
-                  <li key={id}>
-                    {showRule ? <hr className="my-2" /> : null}
-                    <label className="flex min-h-11 items-center gap-3 py-1 text-lg">
-                      <input
-                        type="checkbox"
-                        checked={checks[id] ?? false}
-                        onChange={(event) =>
-                          setChecks((current) => ({
-                            ...current,
-                            [id]: event.target.checked,
-                          }))
-                        }
-                      />
-                      {item}
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))}
       </section>
 
       <section className="mt-10 flex flex-col items-start gap-4">
@@ -934,6 +889,34 @@ export function Ride({
         snapshot={snapshot}
         onSwitchLeg={onSwitchLeg}
       />
+
+      {checklistItem ? (
+        <VisitChecklistModal
+          key={checklistStorageKey}
+          type={
+            checklistItem.kind === "bonus"
+              ? "bonus"
+              : checklistItem.stop.StopType
+          }
+          stopName={
+            checklistItem.kind === "bonus"
+              ? `${checklistItem.bonus.BonusCode} | ${checklistItem.bonus.BonusName}`
+              : `${stopTypeLabel(checklistItem.stop.StopType)} stop | ${checklistItem.stop.DwellMinutes} min`
+          }
+          checks={checks[checklistStorageKey] ?? {}}
+          onToggle={(item, checked) =>
+            setChecks((current) => ({
+              ...current,
+              [checklistStorageKey]: {
+                ...current[checklistStorageKey],
+                [item]: checked,
+              },
+            }))
+          }
+          onVisit={confirmVisit}
+          onClose={() => setChecklistKey(null)}
+        />
+      ) : null}
     </main>
   );
 }
