@@ -134,3 +134,23 @@ describe("Ride checklist", () => {
     expect(html).toContain(">Visit</button>");
   });
 });
+
+describe("collapsible ride lists", () => {
+  it.each(["Visited", "Available"])("renders %s collapsed by default", (name) => {
+    const html = render({
+      bonuses: [
+        bonus("A", 10),
+        bonus("B", 20, { Visited: true }),
+        bonus("C", 30, { Include: false }),
+      ],
+    });
+    const sections = [
+      ...html.matchAll(/<details\b([^>]*)>\s*<summary\b[^>]*><h2\b[^>]*>([\s\S]*?)<\/h2>/g),
+    ];
+    const section = sections.find((match) =>
+      match[2].replace(/<[^>]*>/g, "").startsWith(name),
+    );
+    expect(section).toBeDefined();
+    expect(section![1]).not.toMatch(/\bopen(?:=|\s|$)/);
+  });
+});

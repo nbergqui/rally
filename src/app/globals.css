@@ -115,3 +115,27 @@ summary::-webkit-details-marker {
 .visit-checklist-modal::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
+
+.ride-list > summary {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid #e5e5e5;
+}
+
+.ride-list > summary::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-right: 2px solid #525252;
+  border-bottom: 2px solid #525252;
+  transform: rotate(-45deg);
+}
+
+.ride-list[open] > summary::after {
+  transform: translateY(-2px) rotate(45deg);
+}

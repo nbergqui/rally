@@ -780,48 +780,56 @@ export function Ride({
         <p className="mt-3 text-2xl">No stops left</p>
       ) : null}
 
-      <h2 className="mt-8 text-xl font-semibold">
-        Visited: {visitedItems.length}
-      </h2>
-      {visitedItems.length === 0 ? (
-        <p className="mt-2">No visited items.</p>
-      ) : (
-        renderRouteItems(visitedItems)
-      )}
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">
+            Visited: {visitedItems.length}
+          </h2>
+        </summary>
+        {visitedItems.length === 0 ? (
+          <p className="mt-2">No visited items.</p>
+        ) : (
+          renderRouteItems(visitedItems)
+        )}
+      </details>
 
-      <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
-      {available.length === 0 ? (
-        <p className="mt-2">No not included bonuses available.</p>
-      ) : (
-        available.map((bonus) => (
-          <details
-            key={bonus.BonusCode}
-            className="stop-card"
-            data-stop-type="bonus"
-            open={openAvailable === bonus.BonusCode}
-            onToggle={(event) => {
-              const open = event.currentTarget.open;
-              setOpenAvailable(open ? bonus.BonusCode : null);
-            }}
-          >
-            <summary className="cursor-pointer py-3 text-lg">
-              <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
-            </summary>
-            <div className="py-3 text-lg">
-              <div className="stop-card-actions mt-4">
-                <button
-                  type="button"
-                  className="min-h-11 border border-neutral-400 px-4"
-                  onClick={() => onInclude(bonus, true)}
-                >
-                  Add
-                </button>
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">Available: {available.length}</h2>
+        </summary>
+        {available.length === 0 ? (
+          <p className="mt-2">No not included bonuses available.</p>
+        ) : (
+          available.map((bonus) => (
+            <details
+              key={bonus.BonusCode}
+              className="stop-card"
+              data-stop-type="bonus"
+              open={openAvailable === bonus.BonusCode}
+              onToggle={(event) => {
+                const open = event.currentTarget.open;
+                setOpenAvailable(open ? bonus.BonusCode : null);
+              }}
+            >
+              <summary className="cursor-pointer py-3 text-lg">
+                <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
+              </summary>
+              <div className="py-3 text-lg">
+                <div className="stop-card-actions mt-4">
+                  <button
+                    type="button"
+                    className="min-h-11 border border-neutral-400 px-4"
+                    onClick={() => onInclude(bonus, true)}
+                  >
+                    Add
+                  </button>
+                </div>
+                <StopLinks bonus={bonus} />
               </div>
-              <StopLinks bonus={bonus} />
-            </div>
-          </details>
-        ))
-      )}
+            </details>
+          ))
+        )}
+      </details>
 
       <section className="mt-8 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-base">
