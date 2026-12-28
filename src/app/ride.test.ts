@@ -124,3 +124,13 @@ describe("initial Ride card expansion", () => {
     expect(expanded(render({ bonuses: [], stops: [] }))).toEqual([]);
   });
 });
+
+describe("Ride checklist", () => {
+  it("renders no global checklist or open visit modal initially", () => {
+    const html = render({ stops: [stop("gas", 0)] });
+    expect(html).not.toContain("Clear Checklist");
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain("<dialog");
+    expect(html).toContain(">Visit</button>");
+  });
+});
