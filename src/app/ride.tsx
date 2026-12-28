@@ -789,7 +789,6 @@ export function Ride({
               <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
             </summary>
             <div className="py-3 text-lg">
-              <StopLinks bonus={bonus} />
               <div className="stop-card-actions mt-4">
                 <label className="flex min-h-11 items-center gap-3 text-lg">
                   <input
@@ -800,6 +799,7 @@ export function Ride({
                   Include
                 </label>
               </div>
+              <StopLinks bonus={bonus} />
             </div>
           </details>
         ))
@@ -1069,7 +1069,6 @@ function IncludedBonus({
         <p>
           {bonus.Description} | Hours: {bonus.AvailableHours}
         </p>
-        <StopLinks bonus={bonus} />
         {route ? (
           <p className="mt-4">
             ETA:{" "}
@@ -1122,6 +1121,7 @@ function IncludedBonus({
             Include
           </label>
         </div>
+        <StopLinks bonus={bonus} />
       </div>
     </details>
   );
