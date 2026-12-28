@@ -694,7 +694,43 @@ export function Ride({
   const visibleRouteItems = showOpsStops
     ? routeItems
     : routeItems.filter((item) => item.kind === "bonus");
+  const upcomingItems = visibleRouteItems.filter((item) =>
+    item.kind === "bonus" ? !item.bonus.Visited : !item.stop.Visited,
+  );
+  const visitedItems = visibleRouteItems.filter((item) =>
+    item.kind === "bonus" ? item.bonus.Visited : item.stop.Visited,
+  );
   const available = availableOnLeg(snapshot);
+
+  function renderRouteItems(items: RouteItem[]) {
+    return items.map((item) =>
+      item.kind === "bonus" ? (
+        <IncludedBonus
+          key={item.key}
+          item={item}
+          isNext={view?.nextStop?.key === item.key}
+          snapshot={snapshot}
+          now={now}
+          showOpsStops={showOpsStops}
+          onInclude={onInclude}
+          onVisited={onVisited}
+          onMove={onMove}
+        />
+      ) : (
+        <IncludedOpsStop
+          key={item.key}
+          item={item}
+          snapshot={snapshot}
+          now={now}
+          milesToEmpty={milesToEmpty}
+          onVisited={onStopVisited}
+          onDwell={onStopDwell}
+          onRemove={onRemoveStop}
+          onMove={onMove}
+        />
+      ),
+    );
+  }
 
   return (
     <main className="mx-auto max-w-3xl px-3 py-4">
@@ -722,43 +758,26 @@ export function Ride({
       </section>
 
       <h2 className="mt-8 text-xl font-semibold">
-        Included: {visibleRouteItems.length}
+        Upcoming: {upcomingItems.length}
       </h2>
-      {visibleRouteItems.length === 0 ? (
-        <p className="mt-2">No included bonuses available.</p>
+      {upcomingItems.length === 0 ? (
+        <p className="mt-2">No upcoming items.</p>
       ) : (
-        visibleRouteItems.map((item) =>
-          item.kind === "bonus" ? (
-            <IncludedBonus
-              key={item.key}
-              item={item}
-              isNext={view?.nextStop?.key === item.key}
-              snapshot={snapshot}
-              now={now}
-              showOpsStops={showOpsStops}
-              onInclude={onInclude}
-              onVisited={onVisited}
-              onMove={onMove}
-            />
-          ) : (
-            <IncludedOpsStop
-              key={item.key}
-              item={item}
-              snapshot={snapshot}
-              now={now}
-              milesToEmpty={milesToEmpty}
-              onVisited={onStopVisited}
-              onDwell={onStopDwell}
-              onRemove={onRemoveStop}
-              onMove={onMove}
-            />
-          ),
-        )
+        renderRouteItems(upcomingItems)
       )}
 
       {!view?.nextStop ? (
         <p className="mt-3 text-2xl">No stops left</p>
       ) : null}
+
+      <h2 className="mt-8 text-xl font-semibold">
+        Visited: {visitedItems.length}
+      </h2>
+      {visitedItems.length === 0 ? (
+        <p className="mt-2">No visited items.</p>
+      ) : (
+        renderRouteItems(visitedItems)
+      )}
 
       <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
       {available.length === 0 ? (
