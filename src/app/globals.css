@@ -38,14 +38,6 @@ summary::-webkit-details-marker {
   padding-left: 0.75rem;
 }
 
-.stop-card-alternate {
-  background: #fafafa;
-}
-
-.stop-card-alternate > summary {
-  background: #eeeeee;
-}
-
 .stop-card[data-stop-type="gas"] {
   border-left-color: #d97706;
 }

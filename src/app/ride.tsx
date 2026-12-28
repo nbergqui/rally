@@ -736,11 +736,10 @@ export function Ride({
   const available = availableOnLeg(snapshot);
 
   function renderRouteItems(items: RouteItem[]) {
-    return items.map((item, index) =>
+    return items.map((item) =>
       item.kind === "bonus" ? (
         <IncludedBonus
           key={item.key}
-          alternate={index % 2 === 1}
           expanded={Boolean(expandedItems[item.key])}
           onExpandedChange={(open) => setItemExpanded(item.key, open)}
           item={item}
@@ -754,7 +753,6 @@ export function Ride({
       ) : (
         <IncludedOpsStop
           key={item.key}
-          alternate={index % 2 === 1}
           expanded={Boolean(expandedItems[item.key])}
           onExpandedChange={(open) => setItemExpanded(item.key, open)}
           item={item}
@@ -811,10 +809,10 @@ export function Ride({
       {available.length === 0 ? (
         <p className="mt-2">No not included bonuses available.</p>
       ) : (
-        available.map((bonus, index) => (
+        available.map((bonus) => (
           <details
             key={bonus.BonusCode}
-            className={`stop-card${index % 2 === 1 ? " stop-card-alternate" : ""}`}
+            className="stop-card"
             data-stop-type="bonus"
             open={openAvailable === bonus.BonusCode}
             onToggle={(event) => {
@@ -1067,7 +1065,6 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
 
 function IncludedBonus({
   item,
-  alternate,
   expanded,
   onExpandedChange,
   snapshot,
@@ -1078,7 +1075,6 @@ function IncludedBonus({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
-  alternate: boolean;
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
@@ -1100,7 +1096,7 @@ function IncludedBonus({
     : canMoveDown(snapshot, bonus.BonusCode);
   return (
       <details
-        className={`stop-card${alternate ? " stop-card-alternate" : ""}`}
+        className="stop-card"
         data-stop-type="bonus"
         open={expanded}
         onToggle={(event) => onExpandedChange(event.currentTarget.open)}
@@ -1173,7 +1169,6 @@ function IncludedBonus({
 
 function IncludedOpsStop({
   item,
-  alternate,
   expanded,
   onExpandedChange,
   snapshot,
@@ -1185,7 +1180,6 @@ function IncludedOpsStop({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
-  alternate: boolean;
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
@@ -1220,7 +1214,7 @@ function IncludedOpsStop({
   const visitControl = visitControlFor(snapshot, item.key);
   return (
       <details
-        className={`stop-card${alternate ? " stop-card-alternate" : ""}`}
+        className="stop-card"
         data-stop-type={stop.StopType}
         open={expanded}
         onToggle={(event) => onExpandedChange(event.currentTarget.open)}
