@@ -44,6 +44,8 @@ export const checklists: Record<
   gas: { title: "Gas", items: ["Reset Odometer"] },
 };
 
+const allItems = ["Trash", "Snack", "Yeti", "Gear Change", "Helmet Charger"];
+
 export function VisitChecklistModal({
   type,
   stopName,
@@ -62,6 +64,7 @@ export function VisitChecklistModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const allTitleId = useId();
   const checklist = checklists[type];
 
   useEffect(() => {
@@ -123,6 +126,26 @@ export function VisitChecklistModal({
             </li>
           ))}
         </ul>
+        <div className="mt-2 border-t border-neutral-200 pt-3">
+          <h3 id={allTitleId} className="text-lg font-semibold">
+            All
+          </h3>
+          <ul aria-labelledby={allTitleId}>
+            {allItems.map((item) => (
+              <li key={item}>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 py-1 text-lg">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5 shrink-0"
+                    checked={checks[item] ?? false}
+                    onChange={(event) => onToggle(item, event.target.checked)}
+                  />
+                  {item}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
       <div className="flex gap-3 border-t border-neutral-200 px-4 py-3">
         <button
