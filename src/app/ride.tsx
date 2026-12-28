@@ -790,14 +790,13 @@ export function Ride({
             </summary>
             <div className="py-3 text-lg">
               <div className="stop-card-actions mt-4">
-                <label className="flex min-h-11 items-center gap-3 text-lg">
-                  <input
-                    type="checkbox"
-                    checked={bonus.Include}
-                    onChange={(event) => onInclude(bonus, event.target.checked)}
-                  />
-                  Include
-                </label>
+                <button
+                  type="button"
+                  className="min-h-11 border border-neutral-400 px-4"
+                  onClick={() => onInclude(bonus, true)}
+                >
+                  Add
+                </button>
               </div>
               <StopLinks bonus={bonus} />
             </div>
@@ -1112,14 +1111,13 @@ function IncludedBonus({
           >
             Down
           </button>
-          <label className="flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              checked={bonus.Include}
-              onChange={(event) => onInclude(bonus, event.target.checked)}
-            />
-            Include
-          </label>
+          <button
+            type="button"
+            className="min-h-11 border border-neutral-400 px-4"
+            onClick={() => onInclude(bonus, false)}
+          >
+            Remove
+          </button>
         </div>
         <StopLinks bonus={bonus} />
       </div>
