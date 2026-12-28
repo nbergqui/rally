@@ -1058,7 +1058,7 @@ function IncludedBonus({
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
-        className={`cursor-pointer py-3 text-lg ${bonus.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+        className="cursor-pointer py-3 text-lg"
       >
         {isNext ? (
           <span className="block text-sm uppercase tracking-wide text-neutral-600">
@@ -1187,7 +1187,7 @@ function IncludedOpsStop({
   return (
     <details className="border-b border-neutral-300 py-1">
       <summary
-        className={`cursor-pointer py-3 text-lg ${stop.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+        className="cursor-pointer py-3 text-lg"
       >
         {title} | {stop.DwellMinutes} min
       </summary>
