@@ -1131,7 +1131,7 @@ function IncludedBonus({
             {route.runningDistanceMiles}m
           </p>
         ) : null}
-        <div className="stop-card-actions stop-card-bonus-actions mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
+        <div className="stop-card-actions stop-card-button-row mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1159,7 +1159,7 @@ function IncludedBonus({
           </button>
           <button
             type="button"
-            className="ml-auto min-h-11 border border-neutral-400 px-4"
+            className="ml-auto min-h-11 border border-red-700 px-4 text-red-700"
             onClick={() => onInclude(bonus, false)}
           >
             Remove
@@ -1240,7 +1240,21 @@ function IncludedOpsStop({
             })}
           </p>
         ) : null}
-        <div className="stop-card-actions mt-4 flex flex-wrap items-center gap-3">
+        <label className="stop-card-dwell mt-4 flex items-center gap-2">
+          Dwell
+          <input
+            type="number"
+            min={0}
+            className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+            value={stop.DwellMinutes}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (!Number.isFinite(value)) return;
+              onDwell(stop, value);
+            }}
+          />
+        </label>
+        <div className="stop-card-actions stop-card-button-row mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1266,23 +1280,9 @@ function IncludedOpsStop({
           >
             Down
           </button>
-          <label className="flex items-center gap-2">
-            Dwell
-            <input
-              type="number"
-              min={0}
-              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
-              value={stop.DwellMinutes}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (!Number.isFinite(value)) return;
-                onDwell(stop, value);
-              }}
-            />
-          </label>
           <button
             type="button"
-            className="min-h-11 border border-red-700 px-3 text-red-700"
+            className="ml-auto min-h-11 border border-red-700 px-4 text-red-700"
             onClick={() => onRemove(stop)}
           >
             Remove

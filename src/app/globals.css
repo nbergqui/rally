@@ -75,19 +75,23 @@ summary::-webkit-details-marker {
   border-top: 0;
 }
 
-.stop-card-bonus-actions > button {
+.stop-card-button-row > button {
   white-space: nowrap;
 }
 
 @media (max-width: 420px) {
-  .stop-card-bonus-actions > button {
+  .stop-card-button-row > button {
     padding-right: 0.5rem;
     padding-left: 0.5rem;
   }
 }
 
 @media (max-width: 360px) {
-  .stop-card-bonus-actions {
+  .stop-card-button-row {
     gap: 0.25rem;
   }
+}
+
+.stop-card > div > :first-child.stop-card-dwell {
+  margin-top: 0;
 }
