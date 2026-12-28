@@ -1247,7 +1247,7 @@ function StopLinks({ bonus }: { bonus: Bonus }) {
   return (
     <div className="mt-4 flex gap-3">
       <a
-        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-blue-600 text-white"
         href={maps}
         target="_blank"
         rel="noopener noreferrer"
@@ -1255,7 +1255,7 @@ function StopLinks({ bonus }: { bonus: Bonus }) {
         Maps
       </a>
       <a
-        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-teal-700 text-white"
         href={waze}
         target="_blank"
         rel="noopener noreferrer"
