@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   fetchGpsRefreshHops,
   fetchHops,
   persistDeleteStop,
   persistInclude,
-  persistLastKnownPosition,
+  persistPositionFixes,
   persistOrdinals,
   persistReplaceStopsForLeg,
   persistStopDwell,
@@ -25,7 +25,24 @@ import {
   type Glance,
   type GpsMissingReason,
 } from "../lib/cushion";
+import {
+  DEFAULT_GPS_REFRESH_MINUTES,
+  GPS_REFRESH_OPTIONS,
+  GPS_REFRESH_STORAGE_KEY,
+  readGpsRefreshInterval,
+  startGpsAutoRefresh,
+  writeGpsRefreshInterval,
+} from "../lib/gps-auto-refresh";
 import { HopMemory } from "../lib/hop-memory";
+import {
+  enqueuePosition,
+  flushPositionQueue,
+  notifyPositionQueue,
+  pendingPositionCount,
+  readPositionQueue,
+  POSITION_QUEUE_STORAGE_KEY,
+  subscribePositionQueue,
+} from "../lib/position-queue";
 import {
   readLocalLastLeg,
   resolvePreferredLeg,
@@ -121,11 +138,18 @@ function samplePosition(): Promise<Fix> {
   });
 }
 
+function isBrowserOnline(): boolean {
+  return navigator.onLine !== false;
+}
+
+function syncPositions(reconnect = false): Promise<boolean> {
+  return flushPositionQueue(persistPositionFixes, { reconnect });
+}
+
 function rememberFix(position: Position) {
-  writeLocalLastPosition(position);
-  void persistLastKnownPosition(position).catch(() => {
-    // Local storage still holds the fix if the network save fails.
-  });
+  const queued = enqueuePosition(position);
+  writeLocalLastPosition(position, queued?.capturedAt);
+  void syncPositions();
 }
 
 const checklist = [
@@ -191,6 +215,15 @@ export function Ride({
   snapshotRef.current = snapshot;
   const [hopMemory] = useState(() => new HopMemory());
   const gpsRefreshInFlight = useRef<Promise<void> | null>(null);
+  const initialLoading = useRef(true);
+  const initialLoad = useRef<Promise<void> | null>(null);
+  const needsDriveTimeRecovery = useRef(false);
+  const [gpsInterval, setGpsInterval] = useState<number | null>(null);
+  const pendingPositions = useSyncExternalStore(
+    subscribePositionQueue,
+    pendingPositionCount,
+    () => 0,
+  );
 
   useEffect(() => {
     setShowOpsStops(readLocalOpsStopsVisible());
@@ -241,6 +274,7 @@ export function Ride({
   // load of the bonus -> bonus hops, which starts while GPS is still sampling.
   useEffect(() => {
     let cancelled = false;
+    initialLoading.current = true;
     const revAtStart = revision.current;
     const start = snapshotRef.current;
     const bonusHops = hopMemory.load(
@@ -250,7 +284,7 @@ export function Ride({
     // Awaited below; this only keeps an unmount during GPS sampling quiet.
     bonusHops.catch(() => {});
 
-    (async () => {
+    initialLoad.current = (async () => {
       try {
         const fix = await samplePosition();
         if (cancelled) return;
@@ -282,7 +316,12 @@ export function Ride({
         publish(updated);
         setFiguresReady(true);
       } catch {
-        if (!cancelled) setSaveError(DRIVE_TIMES_ERROR);
+        if (!cancelled) {
+          needsDriveTimeRecovery.current = true;
+          setSaveError(DRIVE_TIMES_ERROR);
+        }
+      } finally {
+        if (!cancelled) initialLoading.current = false;
       }
     })();
 
@@ -311,13 +350,29 @@ export function Ride({
       const positioned = setPosition(snapshotRef.current, fix.position);
       publish(positioned);
       const rev = revision.current;
+      if (navigator.onLine === false) {
+        // Keep the last displayed drive times until the network returns.
+        needsDriveTimeRecovery.current = true;
+        const requests = remainingHopRequests(positioned);
+        if (requests.every((request) => hopMemory.has(request))) {
+          publish(
+            setRemainingHops(snapshotRef.current, hopMemory.hopsFor(requests)),
+          );
+          setFiguresReady(true);
+        }
+        return;
+      }
       const remaining = await loadGpsRemaining(positioned);
+      needsDriveTimeRecovery.current = false;
       if (revision.current !== rev) return;
       publish(setRemainingHops(snapshotRef.current, remaining));
       setFiguresReady(true);
       setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
     })()
-      .catch(() => setSaveError(DRIVE_TIMES_ERROR))
+      .catch(() => {
+        needsDriveTimeRecovery.current = true;
+        setSaveError(DRIVE_TIMES_ERROR);
+      })
       .finally(() => {
         gpsRefreshInFlight.current = null;
       });
@@ -328,8 +383,90 @@ export function Ride({
   const refreshGpsRef = useRef(refreshGps);
   refreshGpsRef.current = refreshGps;
 
-  // No refresh control exists (F2 skipped); expose the path for local checks
-  // from the browser console until F29 drives it on a timer.
+  useEffect(() => {
+    setGpsInterval(readGpsRefreshInterval());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === GPS_REFRESH_STORAGE_KEY || event.key === null) {
+        setGpsInterval(readGpsRefreshInterval());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (gpsInterval == null) return;
+    return startGpsAutoRefresh(gpsInterval, async () => {
+      void syncPositions();
+      if (initialLoading.current) return;
+      await refreshGpsRef.current();
+    });
+  }, [gpsInterval]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let recovering = false;
+
+    async function recoverDriveTimes() {
+      if (cancelled || recovering || navigator.onLine === false) return;
+      recovering = true;
+      try {
+        if (initialLoading.current && initialLoad.current) {
+          await initialLoad.current;
+        }
+        if (gpsRefreshInFlight.current) await gpsRefreshInFlight.current;
+        if (
+          !cancelled &&
+          !initialLoading.current &&
+          needsDriveTimeRecovery.current &&
+          isBrowserOnline()
+        ) {
+          await refreshGpsRef.current();
+        }
+      } finally {
+        recovering = false;
+      }
+    }
+
+    const onOnline = () => {
+      notifyPositionQueue();
+      void syncPositions(true);
+      void recoverDriveTimes();
+    };
+    const onOffline = () => notifyPositionQueue();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === POSITION_QUEUE_STORAGE_KEY || event.key === null) {
+        notifyPositionQueue();
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void syncPositions();
+    };
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisible);
+    void syncPositions();
+
+    // Some networks regain connectivity without firing an online event.
+    const retry = setInterval(() => {
+      if (navigator.onLine === false) return;
+      if (readPositionQueue().length > 0) void syncPositions();
+    }, 30_000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(retry);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  // No manual refresh control exists (F2 skipped); expose the automatic
+  // refresh path for local checks from the browser console.
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
     const target = window as Window & { rallyRefreshGps?: () => Promise<void> };
@@ -572,6 +709,14 @@ export function Ride({
         liveGps={liveGps}
       />
 
+      {pendingPositions > 0 ? (
+        <p className="mt-3 text-base text-neutral-700" role="status">
+          {pendingPositions} GPS{" "}
+          {pendingPositions === 1 ? "position" : "positions"} saved on this
+          device, waiting to sync.
+        </p>
+      ) : null}
+
       <section className="mt-6 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-base">
           Miles to empty
@@ -601,6 +746,29 @@ export function Ride({
         >
           {showOpsStops ? "Hide stops" : "Show stops"}
         </button>
+      </section>
+
+      <section className="mt-4">
+        <label className="flex flex-col gap-1 text-base">
+          Auto-refresh GPS
+          <select
+            className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
+            value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setGpsInterval(value);
+              writeGpsRefreshInterval(value);
+            }}
+          >
+            {GPS_REFRESH_OPTIONS.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes === 0
+                  ? "Off"
+                  : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
+              </option>
+            ))}
+          </select>
+        </label>
       </section>
 
       <h2 className="mt-8 text-xl font-semibold">

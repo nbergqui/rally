@@ -8,9 +8,13 @@ import {
 } from "./rider-position";
 import { getGpsRefreshHops, getHops } from "./routes";
 import {
+  POSITION_FLUSH_BATCH_SIZE,
+  positionFixSchema,
+} from "./position-fix";
+import { savePositionFixes } from "./position-history";
+import {
   CURRENT_LOCATION,
   hopRequestSchema,
-  positionSchema,
   STOP_TYPES,
   stopSchema,
   type Hop,
@@ -48,18 +52,13 @@ export async function loadLastKnownPosition(): Promise<Position | null> {
   return positionFromRiderRow(row);
 }
 
-export async function persistLastKnownPosition(
-  input: unknown,
-): Promise<Position> {
-  const position = positionSchema.parse(input);
-  await getPrisma().rallyRiderPosition.create({
-    data: {
-      Latitude: position.latitude,
-      Longitude: position.longitude,
-      UpdatedAt: new Date(),
-    },
-  });
-  return position;
+const positionFixesSchema = z
+  .array(positionFixSchema)
+  .max(POSITION_FLUSH_BATCH_SIZE);
+
+export async function persistPositionFixes(input: unknown): Promise<void> {
+  const fixes = positionFixesSchema.parse(input);
+  await savePositionFixes(fixes);
 }
 
 export async function persistInclude(bonusCode: string, include: boolean) {
