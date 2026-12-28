@@ -457,23 +457,30 @@ export function plannedHopRequests(snapshot: Snapshot): HopRequest[] {
   return requests;
 }
 
+/** Current location -> first unvisited included bonus (the only GPS-dependent hop). */
+export function gpsHopRequest(snapshot: Snapshot): HopRequest | null {
+  const first = unvisitedIncluded(snapshot)[0];
+  if (!snapshot.position || !first || !hasCoordinates(first)) return null;
+  return hopRequest(
+    CURRENT_LOCATION,
+    first.BonusCode,
+    snapshot.position.latitude,
+    snapshot.position.longitude,
+    first.Latitude as number,
+    first.Longitude as number,
+  );
+}
+
 export function remainingHopRequests(snapshot: Snapshot): HopRequest[] {
   if (!snapshot.position) return [];
+  const gps = gpsHopRequest(snapshot);
+  return [...(gps ? [gps] : []), ...remainingBonusHopRequests(snapshot)];
+}
+
+/** Unvisited bonus -> bonus hops of the remaining chain; independent of GPS. */
+export function remainingBonusHopRequests(snapshot: Snapshot): HopRequest[] {
   const bonuses = unvisitedIncluded(snapshot);
   const requests: HopRequest[] = [];
-  const first = bonuses[0];
-  if (snapshot.position && first && hasCoordinates(first)) {
-    requests.push(
-      hopRequest(
-        CURRENT_LOCATION,
-        first.BonusCode,
-        snapshot.position.latitude,
-        snapshot.position.longitude,
-        first.Latitude as number,
-        first.Longitude as number,
-      ),
-    );
-  }
   for (let i = 0; i < bonuses.length - 1; i++) {
     const start = bonuses[i];
     const end = bonuses[i + 1];

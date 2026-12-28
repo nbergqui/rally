@@ -5,9 +5,11 @@ import {
   canMoveDown,
   canMoveUp,
   chooseDefaultActiveLeg,
+  gpsHopRequest,
   includedOnLeg,
   moveBonus,
   plannedHopRequests,
+  remainingBonusHopRequests,
   remainingHopRequests,
   setActiveLeg,
   setInclude,
@@ -288,6 +290,29 @@ describe("snapshot edits", () => {
     ).toEqual([
       ["CURRENT_LOCATION", "MID"],
       ["MID", "END"],
+    ]);
+  });
+
+  it("splits the remaining chain into the GPS hop and GPS-independent bonus hops", () => {
+    const visited = setVisited(start, "START", true);
+    expect(gpsHopRequest(visited)).toBeNull();
+    expect(
+      remainingBonusHopRequests(visited).map((hop) => [
+        hop.fromBonusCode,
+        hop.toBonusCode,
+      ]),
+    ).toEqual([["MID", "END"]]);
+
+    const withPosition = setPosition(visited, { latitude: 41.2, longitude: -91.2 });
+    expect(gpsHopRequest(withPosition)).toMatchObject({
+      fromBonusCode: "CURRENT_LOCATION",
+      toBonusCode: "MID",
+      startLatitude: 41.2,
+      startLongitude: -91.2,
+    });
+    expect(remainingHopRequests(withPosition)).toEqual([
+      gpsHopRequest(withPosition),
+      ...remainingBonusHopRequests(withPosition),
     ]);
   });
 });

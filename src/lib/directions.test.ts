@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  directionsCacheId,
   directionsCacheKey,
   directionsRequestBody,
   hopFromDirections,
@@ -112,13 +113,48 @@ describe("directions cache shape", () => {
     expect(hopFromDirections(request, trimmed)?.travelTimeMinutes).toBe(4);
   });
 
-  it("rounds only the start of the cache key to six decimal places", () => {
+  it("rounds start and end of the cache key to the Decimal(9,6) column scale", () => {
     expect(directionsCacheKey(request)).toEqual({
       startLatitude: 41.688098,
       startLongitude: -91.565572,
-      endLatitude: 42.123456789,
+      endLatitude: 42.123457,
       endLongitude: -90.5,
     });
+  });
+
+  it("leaves Decimal(9,4) bonus coordinates unchanged so existing rows keep their keys", () => {
+    const bonusToBonus: HopRequest = {
+      fromBonusCode: "A",
+      toBonusCode: "B",
+      startLatitude: 41.6881,
+      startLongitude: -91.5656,
+      endLatitude: 42.1235,
+      endLongitude: -90.5001,
+    };
+    expect(directionsCacheKey(bonusToBonus)).toEqual({
+      startLatitude: 41.6881,
+      startLongitude: -91.5656,
+      endLatitude: 42.1235,
+      endLongitude: -90.5001,
+    });
+    expect(directionsCacheId(bonusToBonus)).toBe(
+      "41.6881,-91.5656->42.1235,-90.5001",
+    );
+  });
+
+  it("gives GPS fixes that round to the same six decimals the same cache id", () => {
+    const gps = (latitude: number, longitude: number): HopRequest => ({
+      ...request,
+      fromBonusCode: "CURRENT_LOCATION",
+      startLatitude: latitude,
+      startLongitude: longitude,
+    });
+    expect(directionsCacheId(gps(41.68809812, -91.56557157))).toBe(
+      directionsCacheId(gps(41.68809849, -91.56557201)),
+    );
+    expect(directionsCacheId(gps(41.688098, -91.565572))).not.toBe(
+      directionsCacheId(gps(41.688099, -91.565572)),
+    );
   });
 
   it("requests fastestWithoutTraffic driving routes (longitude then latitude)", () => {

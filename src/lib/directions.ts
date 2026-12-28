@@ -8,7 +8,14 @@ export type RoutePathSummary = {
   durationInSeconds: number;
 };
 
-export function roundStartCoordinate(value: number): number {
+/**
+ * RallyDirectionsCache columns are Decimal(9,6). SQL Server rounds on insert
+ * but compares a lookup parameter at its full precision, so any coordinate
+ * with more than six decimals would be written under one key and looked up
+ * under another (a permanent miss). Bonus coordinates are Decimal(9,4), so
+ * rounding them is a no-op and existing rows keep their keys.
+ */
+export function roundCacheCoordinate(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
@@ -19,11 +26,17 @@ export function directionsCacheKey(request: HopRequest): {
   endLongitude: number;
 } {
   return {
-    startLatitude: roundStartCoordinate(request.startLatitude),
-    startLongitude: roundStartCoordinate(request.startLongitude),
-    endLatitude: request.endLatitude,
-    endLongitude: request.endLongitude,
+    startLatitude: roundCacheCoordinate(request.startLatitude),
+    startLongitude: roundCacheCoordinate(request.startLongitude),
+    endLatitude: roundCacheCoordinate(request.endLatitude),
+    endLongitude: roundCacheCoordinate(request.endLongitude),
   };
+}
+
+/** String form of `directionsCacheKey` for in-memory maps. */
+export function directionsCacheId(request: HopRequest): string {
+  const key = directionsCacheKey(request);
+  return `${key.startLatitude},${key.startLongitude}->${key.endLatitude},${key.endLongitude}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
