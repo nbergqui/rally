@@ -964,7 +964,7 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   return (
     <header>
       <p className="text-4xl font-semibold leading-tight">
-        {view.legNumber} | {view.timeLeft} |{" "}
+        {view.timeLeft} |{" "}
         {!ready ? (
           "…"
         ) : cushionLabel != null ? (
