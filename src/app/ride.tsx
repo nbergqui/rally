@@ -1131,7 +1131,7 @@ function IncludedBonus({
             {route.runningDistanceMiles}m
           </p>
         ) : null}
-        <div className="stop-card-actions mt-4 flex flex-wrap items-center gap-3">
+        <div className="stop-card-actions stop-card-bonus-actions mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1159,7 +1159,7 @@ function IncludedBonus({
           </button>
           <button
             type="button"
-            className="min-h-11 border border-neutral-400 px-4"
+            className="ml-auto min-h-11 border border-neutral-400 px-4"
             onClick={() => onInclude(bonus, false)}
           >
             Remove

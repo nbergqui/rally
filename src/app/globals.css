@@ -74,3 +74,20 @@ summary::-webkit-details-marker {
   padding-top: 0;
   border-top: 0;
 }
+
+.stop-card-bonus-actions > button {
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .stop-card-bonus-actions > button {
+    padding-right: 0.5rem;
+    padding-left: 0.5rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .stop-card-bonus-actions {
+    gap: 0.25rem;
+  }
+}
