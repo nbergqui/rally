@@ -192,6 +192,13 @@ const checklist = [
   },
 ];
 
+function firstUpcomingKey(snapshot: Snapshot): string | null {
+  const first = routeItemsOnLeg(snapshot).find(
+    (item) => item.kind === "bonus" && !item.bonus.Visited,
+  );
+  return first?.key ?? null;
+}
+
 export function Ride({
   initial,
   lastKnownPosition = null,
@@ -207,6 +214,18 @@ export function Ride({
   const [gpsMissingReason, setGpsMissingReason] =
     useState<GpsMissingReason>("unknown");
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
+    () => {
+      const first = firstUpcomingKey(initial);
+      return first ? { [first]: true } : {};
+    },
+  );
+
+  function setItemExpanded(key: string, open: boolean) {
+    setExpandedItems((current) =>
+      Boolean(current[key]) === open ? current : { ...current, [key]: open },
+    );
+  }
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
   const [showOpsStops, setShowOpsStops] = useState(true);
@@ -261,6 +280,15 @@ export function Ride({
 
     publish(setActiveLeg(snapshotRef.current, preferred));
     writeLegParam(preferred);
+  }, []);
+
+  const restoredInitialExpansion = useRef(false);
+  useEffect(() => {
+    if (restoredInitialExpansion.current) return;
+    restoredInitialExpansion.current = true;
+    const current = snapshotRef.current;
+    const first = firstUpcomingKey(current);
+    setExpandedItems(first ? { [first]: true } : {});
   }, []);
 
   /** Remaining chain via the GPS-refresh path: at most one Azure call (GPS -> next). */
@@ -496,6 +524,7 @@ export function Ride({
   async function onInclude(bonus: Bonus, include: boolean) {
     const rev = ++revision.current;
     const next = setInclude(snapshotRef.current, bonus.BonusCode, include);
+    setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     publish(next);
     try {
       await persistInclude(bonus.BonusCode, include);
@@ -515,6 +544,7 @@ export function Ride({
     const previous = snapshotRef.current;
     const next = setVisited(previous, bonus.BonusCode, visited);
     if (next === previous) return;
+    setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     const rev = ++revision.current;
     publish(next);
     try {
@@ -585,6 +615,7 @@ export function Ride({
     const previous = snapshotRef.current;
     const next = setStopVisited(previous, stop.StopId, visited);
     if (next === previous) return;
+    setItemExpanded(`stop:${stop.StopId}`, false);
     const rev = ++revision.current;
     publish(next);
     try {
@@ -694,7 +725,46 @@ export function Ride({
   const visibleRouteItems = showOpsStops
     ? routeItems
     : routeItems.filter((item) => item.kind === "bonus");
+  const upcomingItems = visibleRouteItems.filter((item) =>
+    item.kind === "bonus" ? !item.bonus.Visited : !item.stop.Visited,
+  );
+  const visitedItems = visibleRouteItems.filter((item) =>
+    item.kind === "bonus" ? item.bonus.Visited : item.stop.Visited,
+  );
   const available = availableOnLeg(snapshot);
+
+  function renderRouteItems(items: RouteItem[]) {
+    return items.map((item) =>
+      item.kind === "bonus" ? (
+        <IncludedBonus
+          key={item.key}
+          expanded={Boolean(expandedItems[item.key])}
+          onExpandedChange={(open) => setItemExpanded(item.key, open)}
+          item={item}
+          snapshot={snapshot}
+          now={now}
+          showOpsStops={showOpsStops}
+          onInclude={onInclude}
+          onVisited={onVisited}
+          onMove={onMove}
+        />
+      ) : (
+        <IncludedOpsStop
+          key={item.key}
+          expanded={Boolean(expandedItems[item.key])}
+          onExpandedChange={(open) => setItemExpanded(item.key, open)}
+          item={item}
+          snapshot={snapshot}
+          now={now}
+          milesToEmpty={milesToEmpty}
+          onVisited={onStopVisited}
+          onDwell={onStopDwell}
+          onRemove={onRemoveStop}
+          onMove={onMove}
+        />
+      ),
+    );
+  }
 
   return (
     <main className="mx-auto max-w-3xl px-3 py-4">
@@ -702,12 +772,6 @@ export function Ride({
         <p className="mb-3 text-lg text-red-600">{saveError}</p>
       ) : null}
       <Glance view={view} ready={figuresReady} />
-      <NextStop
-        snapshot={snapshot}
-        now={now}
-        gpsMissingReason={gpsMissingReason}
-        liveGps={liveGps}
-      />
 
       {pendingPositions > 0 ? (
         <p className="mt-3 text-base text-neutral-700" role="status">
@@ -717,7 +781,63 @@ export function Ride({
         </p>
       ) : null}
 
-      <section className="mt-6 flex flex-wrap items-end gap-3">
+      <h2 className="mt-8 text-xl font-semibold">
+        Upcoming: {upcomingItems.length}
+      </h2>
+      {upcomingItems.length === 0 ? (
+        <p className="mt-2">No upcoming items.</p>
+      ) : (
+        renderRouteItems(upcomingItems)
+      )}
+
+      {!view?.nextStop ? (
+        <p className="mt-3 text-2xl">No stops left</p>
+      ) : null}
+
+      <h2 className="mt-8 text-xl font-semibold">
+        Visited: {visitedItems.length}
+      </h2>
+      {visitedItems.length === 0 ? (
+        <p className="mt-2">No visited items.</p>
+      ) : (
+        renderRouteItems(visitedItems)
+      )}
+
+      <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
+      {available.length === 0 ? (
+        <p className="mt-2">No not included bonuses available.</p>
+      ) : (
+        available.map((bonus) => (
+          <details
+            key={bonus.BonusCode}
+            className="stop-card"
+            data-stop-type="bonus"
+            open={openAvailable === bonus.BonusCode}
+            onToggle={(event) => {
+              const open = event.currentTarget.open;
+              setOpenAvailable(open ? bonus.BonusCode : null);
+            }}
+          >
+            <summary className="cursor-pointer py-3 text-lg">
+              <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
+            </summary>
+            <div className="py-3 text-lg">
+              <div className="stop-card-actions mt-4">
+                <button
+                  type="button"
+                  className="min-h-11 border border-neutral-400 px-4"
+                  onClick={() => onInclude(bonus, true)}
+                >
+                  Add
+                </button>
+              </div>
+              <StopLinks bonus={bonus} />
+            </div>
+          </details>
+        ))
+      )}
+
+      <section className="mt-8 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-base">
           Miles to empty
           <input
@@ -739,78 +859,7 @@ export function Ride({
         >
           Recalculate all
         </button>
-        <button
-          type="button"
-          className="min-h-11 border border-neutral-400 px-4 text-lg"
-          onClick={onToggleOpsStops}
-        >
-          {showOpsStops ? "Hide stops" : "Show stops"}
-        </button>
       </section>
-
-      <h2 className="mt-8 text-xl font-semibold">
-        Included: {visibleRouteItems.length}
-      </h2>
-      {visibleRouteItems.length === 0 ? (
-        <p className="mt-2">No included bonuses available.</p>
-      ) : (
-        visibleRouteItems.map((item) =>
-          item.kind === "bonus" ? (
-            <IncludedBonus
-              key={item.key}
-              item={item}
-              snapshot={snapshot}
-              now={now}
-              showOpsStops={showOpsStops}
-              onInclude={onInclude}
-              onVisited={onVisited}
-              onMove={onMove}
-            />
-          ) : (
-            <IncludedOpsStop
-              key={item.key}
-              item={item}
-              snapshot={snapshot}
-              now={now}
-              milesToEmpty={milesToEmpty}
-              onVisited={onStopVisited}
-              onDwell={onStopDwell}
-              onRemove={onRemoveStop}
-              onMove={onMove}
-            />
-          ),
-        )
-      )}
-
-      <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
-      {available.length === 0 ? (
-        <p className="mt-2">No not included bonuses available.</p>
-      ) : (
-        available.map((bonus) => (
-          <details
-            key={bonus.BonusCode}
-            className="border-b border-neutral-300 py-2"
-            open={openAvailable === bonus.BonusCode}
-            onToggle={(event) => {
-              const open = event.currentTarget.open;
-              setOpenAvailable(open ? bonus.BonusCode : null);
-            }}
-          >
-            <summary className="cursor-pointer py-2 text-lg">
-              {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
-            </summary>
-            <StopLinks bonus={bonus} />
-            <label className="mt-4 flex min-h-11 items-center gap-3 text-lg">
-              <input
-                type="checkbox"
-                checked={bonus.Include}
-                onChange={(event) => onInclude(bonus, event.target.checked)}
-              />
-              Include
-            </label>
-          </details>
-        ))
-      )}
 
       <section className="mt-10">
         <button
@@ -851,7 +900,14 @@ export function Ride({
         ))}
       </section>
 
-      <section className="mt-10">
+      <section className="mt-10 flex flex-col items-start gap-4">
+        <button
+          type="button"
+          className="min-h-11 border border-neutral-400 px-4 text-lg"
+          onClick={onToggleOpsStops}
+        >
+          {showOpsStops ? "Hide stops" : "Show stops"}
+        </button>
         <label className="flex flex-col gap-1 text-base">
           Auto-refresh GPS
           <select
@@ -964,7 +1020,7 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   return (
     <header>
       <p className="text-4xl font-semibold leading-tight">
-        {view.legNumber} | {view.timeLeft} |{" "}
+        {view.timeLeft} |{" "}
         {!ready ? (
           "…"
         ) : cushionLabel != null ? (
@@ -1005,51 +1061,10 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   );
 }
 
-function NextStop({
-  snapshot,
-  now,
-  gpsMissingReason,
-  liveGps,
-}: {
-  snapshot: Snapshot;
-  now: Date;
-  gpsMissingReason: GpsMissingReason;
-  liveGps: boolean;
-}) {
-  const item = glance(snapshot, now, { gpsMissingReason, liveGps })?.nextStop;
-  if (!item || item.kind !== "bonus") {
-    return <p className="mt-6 text-2xl">No stops left</p>;
-  }
-  const stop = item.bonus;
-  const route = stopRoute(snapshot, stop.BonusCode);
-  const arrival = eta(snapshot, stop.BonusCode, now);
-  return (
-    <section className="mt-6 rounded border border-neutral-300 p-3">
-      <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
-      <p className="text-3xl font-semibold leading-tight">
-        {stop.BonusCode} | {stop.BonusName}
-      </p>
-      <p className="mt-1 text-xl">
-        {stop.Points}p
-        {route
-          ? ` | ${formatHopTime(route.travelTimeMinutes)}, ${route.distanceMiles}m`
-          : ""}
-      </p>
-      {arrival ? (
-        <p className="mt-1 text-xl">
-          ETA{" "}
-          {formatEtaClock(arrival, {
-            latitude: stop.Latitude,
-            longitude: stop.Longitude,
-          })}
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
 function IncludedBonus({
   item,
+  expanded,
+  onExpandedChange,
   snapshot,
   now,
   showOpsStops,
@@ -1058,6 +1073,8 @@ function IncludedBonus({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
+  expanded: boolean;
+  onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
   now: Date;
   showOpsStops: boolean;
@@ -1076,17 +1093,21 @@ function IncludedBonus({
     ? canMoveRouteItem(snapshot, item.key, "down")
     : canMoveDown(snapshot, bonus.BonusCode);
   return (
-    <details className="border-b border-neutral-300 py-1">
-      <summary
-        className={`cursor-pointer py-3 text-lg ${bonus.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+      <details
+        className="stop-card"
+        data-stop-type="bonus"
+        open={expanded}
+        onToggle={(event) => onExpandedChange(event.currentTarget.open)}
       >
-        {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
+      <summary
+        className="cursor-pointer py-3 text-lg"
+      >
+        <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
       </summary>
       <div className="py-3 text-lg">
         <p>
           {bonus.Description} | Hours: {bonus.AvailableHours}
         </p>
-        <StopLinks bonus={bonus} />
         {route ? (
           <p className="mt-4">
             ETA:{" "}
@@ -1104,7 +1125,7 @@ function IncludedBonus({
             {route.runningDistanceMiles}m
           </p>
         ) : null}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="stop-card-actions stop-card-button-row mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1130,15 +1151,15 @@ function IncludedBonus({
           >
             Down
           </button>
-          <label className="flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              checked={bonus.Include}
-              onChange={(event) => onInclude(bonus, event.target.checked)}
-            />
-            Include
-          </label>
+          <button
+            type="button"
+            className="ml-auto min-h-11 border border-red-700 px-4 text-red-700"
+            onClick={() => onInclude(bonus, false)}
+          >
+            Remove
+          </button>
         </div>
+        <StopLinks bonus={bonus} />
       </div>
     </details>
   );
@@ -1146,6 +1167,8 @@ function IncludedBonus({
 
 function IncludedOpsStop({
   item,
+  expanded,
+  onExpandedChange,
   snapshot,
   now,
   milesToEmpty,
@@ -1155,6 +1178,8 @@ function IncludedOpsStop({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
+  expanded: boolean;
+  onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
   now: Date;
   milesToEmpty: number;
@@ -1186,11 +1211,16 @@ function IncludedOpsStop({
   const title = opsStopTitle(stop, { arrival, timeZone });
   const visitControl = visitControlFor(snapshot, item.key);
   return (
-    <details className="border-b border-neutral-300 py-1">
-      <summary
-        className={`cursor-pointer py-3 text-lg ${stop.Visited ? "bg-green-600 px-2 text-white" : ""}`}
+      <details
+        className="stop-card"
+        data-stop-type={stop.StopType}
+        open={expanded}
+        onToggle={(event) => onExpandedChange(event.currentTarget.open)}
       >
-        {title} | {stop.DwellMinutes} min
+      <summary
+        className="cursor-pointer py-3 text-lg"
+      >
+        <strong>{title}</strong> | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
         {arrival && coords ? (
@@ -1202,7 +1232,21 @@ function IncludedOpsStop({
             })}
           </p>
         ) : null}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <label className="stop-card-dwell mt-4 flex items-center gap-2">
+          Dwell
+          <input
+            type="number"
+            min={0}
+            className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+            value={stop.DwellMinutes}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (!Number.isFinite(value)) return;
+              onDwell(stop, value);
+            }}
+          />
+        </label>
+        <div className="stop-card-actions stop-card-button-row mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1228,23 +1272,9 @@ function IncludedOpsStop({
           >
             Down
           </button>
-          <label className="flex items-center gap-2">
-            Dwell
-            <input
-              type="number"
-              min={0}
-              className="w-24 border border-neutral-400 px-2 py-2 text-lg"
-              value={stop.DwellMinutes}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (!Number.isFinite(value)) return;
-                onDwell(stop, value);
-              }}
-            />
-          </label>
           <button
             type="button"
-            className="min-h-11 border border-red-700 px-3 text-red-700"
+            className="ml-auto min-h-11 border border-red-700 px-4 text-red-700"
             onClick={() => onRemove(stop)}
           >
             Remove
@@ -1262,7 +1292,7 @@ function StopLinks({ bonus }: { bonus: Bonus }) {
   return (
     <div className="mt-4 flex gap-3">
       <a
-        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-blue-600 text-white"
         href={maps}
         target="_blank"
         rel="noopener noreferrer"
@@ -1270,7 +1300,7 @@ function StopLinks({ bonus }: { bonus: Bonus }) {
         Maps
       </a>
       <a
-        className="inline-flex min-h-11 flex-1 items-center justify-center bg-neutral-800 text-white"
+        className="inline-flex min-h-11 flex-1 items-center justify-center bg-teal-700 text-white"
         href={waze}
         target="_blank"
         rel="noopener noreferrer"
