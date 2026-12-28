@@ -747,16 +747,6 @@ export function Ride({
         </p>
       ) : null}
 
-      <section className="mt-6 flex flex-wrap items-end gap-3">
-        <button
-          type="button"
-          className="min-h-11 border border-neutral-400 px-4 text-lg"
-          onClick={onToggleOpsStops}
-        >
-          {showOpsStops ? "Hide stops" : "Show stops"}
-        </button>
-      </section>
-
       <h2 className="mt-8 text-xl font-semibold">
         Upcoming: {upcomingItems.length}
       </h2>
@@ -872,7 +862,14 @@ export function Ride({
         ))}
       </section>
 
-      <section className="mt-10">
+      <section className="mt-10 flex flex-col items-start gap-4">
+        <button
+          type="button"
+          className="min-h-11 border border-neutral-400 px-4 text-lg"
+          onClick={onToggleOpsStops}
+        >
+          {showOpsStops ? "Hide stops" : "Show stops"}
+        </button>
         <label className="flex flex-col gap-1 text-base">
           Auto-refresh GPS
           <select
