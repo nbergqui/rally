@@ -192,17 +192,10 @@ const checklist = [
   },
 ];
 
-function firstUpcomingKey(snapshot: Snapshot, showStops: boolean): string | null {
-  const upcoming = routeItemsOnLeg(snapshot).filter((item) =>
-    item.kind === "bonus"
-      ? !item.bonus.Visited
-      : showStops && !item.stop.Visited,
+function firstUpcomingKey(snapshot: Snapshot): string | null {
+  const first = routeItemsOnLeg(snapshot).find(
+    (item) => item.kind === "bonus" && !item.bonus.Visited,
   );
-  const first = upcoming[0];
-  if (first?.kind === "stop" && first.stop.StopType === "rest") {
-    const bonus = upcoming.find((item) => item.kind === "bonus");
-    return (bonus ?? first).key;
-  }
   return first?.key ?? null;
 }
 
@@ -223,7 +216,7 @@ export function Ride({
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
     () => {
-      const first = firstUpcomingKey(initial, true);
+      const first = firstUpcomingKey(initial);
       return first ? { [first]: true } : {};
     },
   );
@@ -294,7 +287,7 @@ export function Ride({
     if (restoredInitialExpansion.current) return;
     restoredInitialExpansion.current = true;
     const current = snapshotRef.current;
-    const first = firstUpcomingKey(current, readLocalOpsStopsVisible());
+    const first = firstUpcomingKey(current);
     setExpandedItems(first ? { [first]: true } : {});
   }, []);
 
