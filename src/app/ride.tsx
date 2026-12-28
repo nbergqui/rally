@@ -702,12 +702,6 @@ export function Ride({
         <p className="mb-3 text-lg text-red-600">{saveError}</p>
       ) : null}
       <Glance view={view} ready={figuresReady} />
-      <NextStop
-        snapshot={snapshot}
-        now={now}
-        gpsMissingReason={gpsMissingReason}
-        liveGps={liveGps}
-      />
 
       {pendingPositions > 0 ? (
         <p className="mt-3 text-base text-neutral-700" role="status">
@@ -759,6 +753,7 @@ export function Ride({
             <IncludedBonus
               key={item.key}
               item={item}
+              isNext={view?.nextStop?.key === item.key}
               snapshot={snapshot}
               now={now}
               showOpsStops={showOpsStops}
@@ -781,6 +776,10 @@ export function Ride({
           ),
         )
       )}
+
+      {!view?.nextStop ? (
+        <p className="mt-3 text-2xl">No stops left</p>
+      ) : null}
 
       <h2 className="mt-8 text-xl font-semibold">Available: {available.length}</h2>
       {available.length === 0 ? (
@@ -1005,51 +1004,9 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
   );
 }
 
-function NextStop({
-  snapshot,
-  now,
-  gpsMissingReason,
-  liveGps,
-}: {
-  snapshot: Snapshot;
-  now: Date;
-  gpsMissingReason: GpsMissingReason;
-  liveGps: boolean;
-}) {
-  const item = glance(snapshot, now, { gpsMissingReason, liveGps })?.nextStop;
-  if (!item || item.kind !== "bonus") {
-    return <p className="mt-6 text-2xl">No stops left</p>;
-  }
-  const stop = item.bonus;
-  const route = stopRoute(snapshot, stop.BonusCode);
-  const arrival = eta(snapshot, stop.BonusCode, now);
-  return (
-    <section className="mt-6 rounded border border-neutral-300 p-3">
-      <p className="text-sm uppercase tracking-wide text-neutral-600">Next</p>
-      <p className="text-3xl font-semibold leading-tight">
-        {stop.BonusCode} | {stop.BonusName}
-      </p>
-      <p className="mt-1 text-xl">
-        {stop.Points}p
-        {route
-          ? ` | ${formatHopTime(route.travelTimeMinutes)}, ${route.distanceMiles}m`
-          : ""}
-      </p>
-      {arrival ? (
-        <p className="mt-1 text-xl">
-          ETA{" "}
-          {formatEtaClock(arrival, {
-            latitude: stop.Latitude,
-            longitude: stop.Longitude,
-          })}
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
 function IncludedBonus({
   item,
+  isNext,
   snapshot,
   now,
   showOpsStops,
@@ -1058,6 +1015,7 @@ function IncludedBonus({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
+  isNext: boolean;
   snapshot: Snapshot;
   now: Date;
   showOpsStops: boolean;
@@ -1080,7 +1038,26 @@ function IncludedBonus({
       <summary
         className={`cursor-pointer py-3 text-lg ${bonus.Visited ? "bg-green-600 px-2 text-white" : ""}`}
       >
+        {isNext ? (
+          <span className="block text-sm uppercase tracking-wide text-neutral-600">
+            Next
+          </span>
+        ) : null}
         {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
+        {isNext && route ? (
+          <span className="mt-1 block">
+            {formatHopTime(route.travelTimeMinutes)}, {route.distanceMiles}m
+          </span>
+        ) : null}
+        {isNext && arrival ? (
+          <span className="mt-1 block">
+            ETA{" "}
+            {formatEtaClock(arrival, {
+              latitude: bonus.Latitude,
+              longitude: bonus.Longitude,
+            })}
+          </span>
+        ) : null}
       </summary>
       <div className="py-3 text-lg">
         <p>
