@@ -703,10 +703,11 @@ export function Ride({
   const available = availableOnLeg(snapshot);
 
   function renderRouteItems(items: RouteItem[]) {
-    return items.map((item) =>
+    return items.map((item, index) =>
       item.kind === "bonus" ? (
         <IncludedBonus
           key={item.key}
+          alternate={index % 2 === 1}
           item={item}
           snapshot={snapshot}
           now={now}
@@ -718,6 +719,7 @@ export function Ride({
       ) : (
         <IncludedOpsStop
           key={item.key}
+          alternate={index % 2 === 1}
           item={item}
           snapshot={snapshot}
           now={now}
@@ -772,28 +774,33 @@ export function Ride({
       {available.length === 0 ? (
         <p className="mt-2">No not included bonuses available.</p>
       ) : (
-        available.map((bonus) => (
+        available.map((bonus, index) => (
           <details
             key={bonus.BonusCode}
-            className="border-b border-neutral-300 py-2"
+            className={`stop-card${index % 2 === 1 ? " stop-card-alternate" : ""}`}
+            data-stop-type="bonus"
             open={openAvailable === bonus.BonusCode}
             onToggle={(event) => {
               const open = event.currentTarget.open;
               setOpenAvailable(open ? bonus.BonusCode : null);
             }}
           >
-            <summary className="cursor-pointer py-2 text-lg">
-              {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
+            <summary className="cursor-pointer py-3 text-lg">
+              <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
             </summary>
-            <StopLinks bonus={bonus} />
-            <label className="mt-4 flex min-h-11 items-center gap-3 text-lg">
-              <input
-                type="checkbox"
-                checked={bonus.Include}
-                onChange={(event) => onInclude(bonus, event.target.checked)}
-              />
-              Include
-            </label>
+            <div className="py-3 text-lg">
+              <StopLinks bonus={bonus} />
+              <div className="stop-card-actions mt-4">
+                <label className="flex min-h-11 items-center gap-3 text-lg">
+                  <input
+                    type="checkbox"
+                    checked={bonus.Include}
+                    onChange={(event) => onInclude(bonus, event.target.checked)}
+                  />
+                  Include
+                </label>
+              </div>
+            </div>
           </details>
         ))
       )}
@@ -1024,6 +1031,7 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
 
 function IncludedBonus({
   item,
+  alternate,
   snapshot,
   now,
   showOpsStops,
@@ -1032,6 +1040,7 @@ function IncludedBonus({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
+  alternate: boolean;
   snapshot: Snapshot;
   now: Date;
   showOpsStops: boolean;
@@ -1050,11 +1059,11 @@ function IncludedBonus({
     ? canMoveRouteItem(snapshot, item.key, "down")
     : canMoveDown(snapshot, bonus.BonusCode);
   return (
-    <details className="border-b border-neutral-300 py-1">
+    <details className={`stop-card${alternate ? " stop-card-alternate" : ""}`} data-stop-type="bonus">
       <summary
         className="cursor-pointer py-3 text-lg"
       >
-        {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
+        <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
       </summary>
       <div className="py-3 text-lg">
         <p>
@@ -1078,7 +1087,7 @@ function IncludedBonus({
             {route.runningDistanceMiles}m
           </p>
         ) : null}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="stop-card-actions mt-4 flex flex-wrap items-center gap-3">
           {visitControl ? (
             <button
               type="button"
@@ -1120,6 +1129,7 @@ function IncludedBonus({
 
 function IncludedOpsStop({
   item,
+  alternate,
   snapshot,
   now,
   milesToEmpty,
@@ -1129,6 +1139,7 @@ function IncludedOpsStop({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
+  alternate: boolean;
   snapshot: Snapshot;
   now: Date;
   milesToEmpty: number;
@@ -1160,11 +1171,11 @@ function IncludedOpsStop({
   const title = opsStopTitle(stop, { arrival, timeZone });
   const visitControl = visitControlFor(snapshot, item.key);
   return (
-    <details className="border-b border-neutral-300 py-1">
+    <details className={`stop-card${alternate ? " stop-card-alternate" : ""}`} data-stop-type={stop.StopType}>
       <summary
         className="cursor-pointer py-3 text-lg"
       >
-        {title} | {stop.DwellMinutes} min
+        <strong>{title}</strong> | {stop.DwellMinutes} min
       </summary>
       <div className="py-3 text-lg">
         {arrival && coords ? (
@@ -1176,7 +1187,7 @@ function IncludedOpsStop({
             })}
           </p>
         ) : null}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="stop-card-actions mt-4 flex flex-wrap items-center gap-3">
           {visitControl ? (
             <button
               type="button"

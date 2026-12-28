@@ -12,3 +12,63 @@ summary {
 summary::-webkit-details-marker {
   display: none;
 }
+
+.stop-card {
+  margin-top: 0.5rem;
+  overflow: hidden;
+  border: 1px solid #e5e5e5;
+  border-left: 3px solid #2563eb;
+  border-radius: 0.5rem;
+  background: #ffffff;
+}
+
+.stop-card > summary {
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+  background: #f5f5f5;
+  overflow-wrap: anywhere;
+}
+
+.stop-card > summary strong {
+  font-weight: 700;
+}
+
+.stop-card > div {
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+.stop-card-alternate {
+  background: #fafafa;
+}
+
+.stop-card-alternate > summary {
+  background: #eeeeee;
+}
+
+.stop-card[data-stop-type="gas"] {
+  border-left-color: #d97706;
+}
+
+.stop-card[data-stop-type="meal"] {
+  border-left-color: #db2777;
+}
+
+.stop-card[data-stop-type="rest"] {
+  border-left-color: #7c3aed;
+}
+
+.stop-card[open] {
+  border-top-color: #a3a3a3;
+  border-right-color: #a3a3a3;
+  border-bottom-color: #a3a3a3;
+}
+
+.stop-card-actions {
+  border-top: 1px solid #e5e5e5;
+  padding-top: 0.75rem;
+}
+
+.stop-card > div > :first-child.stop-card-actions {
+  margin-top: 0;
+}
