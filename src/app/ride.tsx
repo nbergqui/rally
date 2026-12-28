@@ -192,6 +192,15 @@ const checklist = [
   },
 ];
 
+function firstUpcomingKey(snapshot: Snapshot, showStops: boolean): string | null {
+  const first = routeItemsOnLeg(snapshot).find((item) =>
+    item.kind === "bonus"
+      ? !item.bonus.Visited
+      : showStops && !item.stop.Visited,
+  );
+  return first?.key ?? null;
+}
+
 export function Ride({
   initial,
   lastKnownPosition = null,
@@ -207,6 +216,18 @@ export function Ride({
   const [gpsMissingReason, setGpsMissingReason] =
     useState<GpsMissingReason>("unknown");
   const [openAvailable, setOpenAvailable] = useState<string | null>(null);
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
+    () => {
+      const first = firstUpcomingKey(initial, true);
+      return first ? { [first]: true } : {};
+    },
+  );
+
+  function setItemExpanded(key: string, open: boolean) {
+    setExpandedItems((current) =>
+      Boolean(current[key]) === open ? current : { ...current, [key]: open },
+    );
+  }
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
   const [showOpsStops, setShowOpsStops] = useState(true);
@@ -261,6 +282,15 @@ export function Ride({
 
     publish(setActiveLeg(snapshotRef.current, preferred));
     writeLegParam(preferred);
+  }, []);
+
+  const restoredInitialExpansion = useRef(false);
+  useEffect(() => {
+    if (restoredInitialExpansion.current) return;
+    restoredInitialExpansion.current = true;
+    const current = snapshotRef.current;
+    const first = firstUpcomingKey(current, readLocalOpsStopsVisible());
+    setExpandedItems(first ? { [first]: true } : {});
   }, []);
 
   /** Remaining chain via the GPS-refresh path: at most one Azure call (GPS -> next). */
@@ -496,6 +526,7 @@ export function Ride({
   async function onInclude(bonus: Bonus, include: boolean) {
     const rev = ++revision.current;
     const next = setInclude(snapshotRef.current, bonus.BonusCode, include);
+    setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     publish(next);
     try {
       await persistInclude(bonus.BonusCode, include);
@@ -515,6 +546,7 @@ export function Ride({
     const previous = snapshotRef.current;
     const next = setVisited(previous, bonus.BonusCode, visited);
     if (next === previous) return;
+    setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     const rev = ++revision.current;
     publish(next);
     try {
@@ -585,6 +617,7 @@ export function Ride({
     const previous = snapshotRef.current;
     const next = setStopVisited(previous, stop.StopId, visited);
     if (next === previous) return;
+    setItemExpanded(`stop:${stop.StopId}`, false);
     const rev = ++revision.current;
     publish(next);
     try {
@@ -708,6 +741,8 @@ export function Ride({
         <IncludedBonus
           key={item.key}
           alternate={index % 2 === 1}
+          expanded={Boolean(expandedItems[item.key])}
+          onExpandedChange={(open) => setItemExpanded(item.key, open)}
           item={item}
           snapshot={snapshot}
           now={now}
@@ -720,6 +755,8 @@ export function Ride({
         <IncludedOpsStop
           key={item.key}
           alternate={index % 2 === 1}
+          expanded={Boolean(expandedItems[item.key])}
+          onExpandedChange={(open) => setItemExpanded(item.key, open)}
           item={item}
           snapshot={snapshot}
           now={now}
@@ -1031,6 +1068,8 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
 function IncludedBonus({
   item,
   alternate,
+  expanded,
+  onExpandedChange,
   snapshot,
   now,
   showOpsStops,
@@ -1040,6 +1079,8 @@ function IncludedBonus({
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
   alternate: boolean;
+  expanded: boolean;
+  onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
   now: Date;
   showOpsStops: boolean;
@@ -1058,7 +1099,12 @@ function IncludedBonus({
     ? canMoveRouteItem(snapshot, item.key, "down")
     : canMoveDown(snapshot, bonus.BonusCode);
   return (
-    <details className={`stop-card${alternate ? " stop-card-alternate" : ""}`} data-stop-type="bonus">
+      <details
+        className={`stop-card${alternate ? " stop-card-alternate" : ""}`}
+        data-stop-type="bonus"
+        open={expanded}
+        onToggle={(event) => onExpandedChange(event.currentTarget.open)}
+      >
       <summary
         className="cursor-pointer py-3 text-lg"
       >
@@ -1128,6 +1174,8 @@ function IncludedBonus({
 function IncludedOpsStop({
   item,
   alternate,
+  expanded,
+  onExpandedChange,
   snapshot,
   now,
   milesToEmpty,
@@ -1138,6 +1186,8 @@ function IncludedOpsStop({
 }: {
   item: Extract<RouteItem, { kind: "stop" }>;
   alternate: boolean;
+  expanded: boolean;
+  onExpandedChange: (open: boolean) => void;
   snapshot: Snapshot;
   now: Date;
   milesToEmpty: number;
@@ -1169,7 +1219,12 @@ function IncludedOpsStop({
   const title = opsStopTitle(stop, { arrival, timeZone });
   const visitControl = visitControlFor(snapshot, item.key);
   return (
-    <details className={`stop-card${alternate ? " stop-card-alternate" : ""}`} data-stop-type={stop.StopType}>
+      <details
+        className={`stop-card${alternate ? " stop-card-alternate" : ""}`}
+        data-stop-type={stop.StopType}
+        open={expanded}
+        onToggle={(event) => onExpandedChange(event.currentTarget.open)}
+      >
       <summary
         className="cursor-pointer py-3 text-lg"
       >
