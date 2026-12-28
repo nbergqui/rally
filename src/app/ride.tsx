@@ -708,7 +708,6 @@ export function Ride({
         <IncludedBonus
           key={item.key}
           item={item}
-          isNext={view?.nextStop?.key === item.key}
           snapshot={snapshot}
           now={now}
           showOpsStops={showOpsStops}
@@ -1025,7 +1024,6 @@ function Glance({ view, ready }: { view: Glance | null; ready: boolean }) {
 
 function IncludedBonus({
   item,
-  isNext,
   snapshot,
   now,
   showOpsStops,
@@ -1034,7 +1032,6 @@ function IncludedBonus({
   onMove,
 }: {
   item: Extract<RouteItem, { kind: "bonus" }>;
-  isNext: boolean;
   snapshot: Snapshot;
   now: Date;
   showOpsStops: boolean;
@@ -1057,26 +1054,7 @@ function IncludedBonus({
       <summary
         className="cursor-pointer py-3 text-lg"
       >
-        {isNext ? (
-          <span className="block text-sm uppercase tracking-wide text-neutral-600">
-            Next
-          </span>
-        ) : null}
         {bonus.BonusCode} | {bonus.BonusName} | {bonus.Points}p
-        {isNext && route ? (
-          <span className="mt-1 block">
-            {formatHopTime(route.travelTimeMinutes)}, {route.distanceMiles}m
-          </span>
-        ) : null}
-        {isNext && arrival ? (
-          <span className="mt-1 block">
-            ETA{" "}
-            {formatEtaClock(arrival, {
-              latitude: bonus.Latitude,
-              longitude: bonus.Longitude,
-            })}
-          </span>
-        ) : null}
       </summary>
       <div className="py-3 text-lg">
         <p>
