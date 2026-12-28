@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  fetchGpsRefreshHops,
   fetchHops,
   persistDeleteStop,
   persistInclude,
@@ -24,6 +25,7 @@ import {
   type Glance,
   type GpsMissingReason,
 } from "../lib/cushion";
+import { HopMemory } from "../lib/hop-memory";
 import {
   readLocalLastLeg,
   resolvePreferredLeg,
@@ -46,6 +48,7 @@ import {
   moveBonus,
   orderedLegs,
   plannedHopRequests,
+  remainingBonusHopRequests,
   remainingHopRequests,
   removeStop,
   replaceStopsForActiveLeg,
@@ -88,6 +91,41 @@ function readQueryLeg(): number | null {
   if (raw == null || raw === "") return null;
   const leg = Number(raw);
   return Number.isInteger(leg) ? leg : null;
+}
+
+const DRIVE_TIMES_ERROR = "Drive times did not load";
+
+type Fix =
+  | { ok: true; position: Position }
+  | { ok: false; reason: GpsMissingReason };
+
+function samplePosition(): Promise<Fix> {
+  return new Promise<Fix>((resolve) => {
+    if (!navigator.geolocation) {
+      resolve({ ok: false, reason: gpsMissingReasonFromCode(null) });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({
+          ok: true,
+          position: {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          },
+        }),
+      (error) =>
+        resolve({ ok: false, reason: gpsMissingReasonFromCode(error.code) }),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  });
+}
+
+function rememberFix(position: Position) {
+  writeLocalLastPosition(position);
+  void persistLastKnownPosition(position).catch(() => {
+    // Local storage still holds the fix if the network save fails.
+  });
 }
 
 const checklist = [
@@ -151,6 +189,8 @@ export function Ride({
   const revision = useRef(0);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const [hopMemory] = useState(() => new HopMemory());
+  const gpsRefreshInFlight = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     setShowOpsStops(readLocalOpsStopsVisible());
@@ -190,81 +230,59 @@ export function Ride({
     writeLegParam(preferred);
   }, []);
 
+  /** Remaining chain via the GPS-refresh path: at most one Azure call (GPS -> next). */
+  async function loadGpsRemaining(positioned: Snapshot) {
+    const requests = remainingHopRequests(positioned);
+    await hopMemory.loadGpsRefresh(requests, fetchGpsRefreshHops);
+    return hopMemory.hopsFor(requests);
+  }
+
+  // Page load (and a browser reload) is the GPS refresh path plus a one-time
+  // load of the bonus -> bonus hops, which starts while GPS is still sampling.
   useEffect(() => {
     let cancelled = false;
     const revAtStart = revision.current;
-
-    type Fix =
-      | { ok: true; latitude: number; longitude: number }
-      | { ok: false; reason: GpsMissingReason };
-
-    const positionPromise = new Promise<Fix>((resolve) => {
-      if (!navigator.geolocation) {
-        resolve({ ok: false, reason: gpsMissingReasonFromCode(null) });
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        (position) =>
-          resolve({
-            ok: true,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          }),
-        (error) =>
-          resolve({
-            ok: false,
-            reason: gpsMissingReasonFromCode(error.code),
-          }),
-        { enableHighAccuracy: true, timeout: 10000 },
-      );
-    });
+    const start = snapshotRef.current;
+    const bonusHops = hopMemory.load(
+      [...plannedHopRequests(start), ...remainingBonusHopRequests(start)],
+      fetchHops,
+    );
+    // Awaited below; this only keeps an unmount during GPS sampling quiet.
+    bonusHops.catch(() => {});
 
     (async () => {
       try {
-        const fix = await positionPromise;
+        const fix = await samplePosition();
         if (cancelled) return;
 
-        let here: Position | null = null;
-        let gotLiveGps = false;
+        let here: Position | null;
         if (fix.ok) {
-          here = { latitude: fix.latitude, longitude: fix.longitude };
-          gotLiveGps = true;
-          writeLocalLastPosition(here);
-          void persistLastKnownPosition(here).catch(() => {
-            // Local storage still holds the fix if the network save fails.
-          });
+          here = fix.position;
+          rememberFix(here);
         } else {
           setGpsMissingReason(fix.reason);
           here = readLocalLastPosition() ?? lastKnownPosition;
         }
+        setLiveGps(fix.ok);
+        publish(setPosition(snapshotRef.current, here));
 
-        setLiveGps(gotLiveGps);
-        const positioned = setPosition(snapshotRef.current, here);
-        publish(positioned);
-        if (revision.current !== revAtStart) {
-          const rev = revision.current;
-          const remaining = here
-            ? await fetchHops(remainingHopRequests(positioned))
-            : [];
-          if (cancelled || revision.current !== rev) return;
-          publish(setRemainingHops(snapshotRef.current, remaining));
-          setFiguresReady(true);
-          return;
+        await bonusHops;
+        if (cancelled) return;
+        const rev = revision.current;
+        const current = snapshotRef.current;
+        const remaining = await loadGpsRemaining(current);
+        if (cancelled || revision.current !== rev) return;
+        let updated = setRemainingHops(snapshotRef.current, remaining);
+        if (rev === revAtStart) {
+          updated = setPlannedHops(
+            updated,
+            hopMemory.hopsFor(plannedHopRequests(current)),
+          );
         }
-        const [planned, remaining] = await Promise.all([
-          fetchHops(plannedHopRequests(positioned)),
-          here ? fetchHops(remainingHopRequests(positioned)) : Promise.resolve([]),
-        ]);
-        if (cancelled || revision.current !== revAtStart) return;
-        publish(
-          setRemainingHops(
-            setPlannedHops(snapshotRef.current, planned),
-            remaining,
-          ),
-        );
+        publish(updated);
         setFiguresReady(true);
       } catch {
-        if (!cancelled) setSaveError("Drive times did not load");
+        if (!cancelled) setSaveError(DRIVE_TIMES_ERROR);
       }
     })();
 
@@ -273,16 +291,67 @@ export function Ride({
     };
   }, [initial, lastKnownPosition]);
 
+  /**
+   * Re-sample GPS and refresh the remaining chain. Requests only the
+   * current-location -> next-unvisited hop from the server; bonus -> bonus
+   * hops are reused from memory (or read cache-only), so each call costs at
+   * most one Azure Maps call. Overlapping calls share one run (for F29's timer).
+   */
+  function refreshGps(): Promise<void> {
+    if (gpsRefreshInFlight.current) return gpsRefreshInFlight.current;
+    const run = (async () => {
+      const fix = await samplePosition();
+      if (!fix.ok) {
+        setGpsMissingReason(fix.reason);
+        setLiveGps(false);
+        return;
+      }
+      rememberFix(fix.position);
+      setLiveGps(true);
+      const positioned = setPosition(snapshotRef.current, fix.position);
+      publish(positioned);
+      const rev = revision.current;
+      const remaining = await loadGpsRemaining(positioned);
+      if (revision.current !== rev) return;
+      publish(setRemainingHops(snapshotRef.current, remaining));
+      setFiguresReady(true);
+      setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
+    })()
+      .catch(() => setSaveError(DRIVE_TIMES_ERROR))
+      .finally(() => {
+        gpsRefreshInFlight.current = null;
+      });
+    gpsRefreshInFlight.current = run;
+    return run;
+  }
+
+  const refreshGpsRef = useRef(refreshGps);
+  refreshGpsRef.current = refreshGps;
+
+  // No refresh control exists (F2 skipped); expose the path for local checks
+  // from the browser console until F29 drives it on a timer.
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const target = window as Window & { rallyRefreshGps?: () => Promise<void> };
+    target.rallyRefreshGps = () => refreshGpsRef.current();
+    return () => {
+      delete target.rallyRefreshGps;
+    };
+  }, []);
+
   async function refreshHops(next: Snapshot, rev: number, mode: "all" | "remaining") {
-    const planned =
-      mode === "all" ? await fetchHops(plannedHopRequests(next)) : null;
-    const remaining = next.position
-      ? await fetchHops(remainingHopRequests(next))
-      : [];
+    const plannedRequests = mode === "all" ? plannedHopRequests(next) : null;
+    const remainingRequests = next.position ? remainingHopRequests(next) : [];
+    await hopMemory.load(
+      [...(plannedRequests ?? []), ...remainingRequests],
+      fetchHops,
+    );
     if (revision.current !== rev) return;
     let updated = snapshotRef.current;
-    if (planned) updated = setPlannedHops(updated, planned);
-    updated = setRemainingHops(updated, remaining);
+    if (plannedRequests) {
+      updated = setPlannedHops(updated, hopMemory.hopsFor(plannedRequests));
+    }
+    updated = setRemainingHops(updated, hopMemory.hopsFor(remainingRequests));
     publish(updated);
     setFiguresReady(true);
   }

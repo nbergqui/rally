@@ -6,8 +6,9 @@ import {
   latestRiderPositionOrderBy,
   positionFromRiderRow,
 } from "./rider-position";
-import { getHops } from "./routes";
+import { getGpsRefreshHops, getHops } from "./routes";
 import {
+  CURRENT_LOCATION,
   hopRequestSchema,
   positionSchema,
   STOP_TYPES,
@@ -22,6 +23,21 @@ const bonusCodeSchema = z.string().min(1);
 export async function fetchHops(input: unknown): Promise<Hop[]> {
   const requests = z.array(hopRequestSchema).parse(input);
   return getHops(requests);
+}
+
+const gpsRefreshHopsSchema = z.object({
+  live: hopRequestSchema
+    .refine((request) => request.fromBonusCode === CURRENT_LOCATION, {
+      message: "Only the current-location hop may call Azure Maps",
+    })
+    .nullable(),
+  cachedOnly: z.array(hopRequestSchema),
+});
+
+/** GPS refresh: Azure only for current location -> next; everything else cache-only. */
+export async function fetchGpsRefreshHops(input: unknown): Promise<Hop[]> {
+  const { live, cachedOnly } = gpsRefreshHopsSchema.parse(input);
+  return getGpsRefreshHops(live, cachedOnly);
 }
 
 export async function loadLastKnownPosition(): Promise<Position | null> {
