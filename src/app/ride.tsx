@@ -11,6 +11,7 @@ import {
   persistOrdinals,
   persistReplaceStopsForLeg,
   persistStopDwell,
+  persistStopScheduled,
   persistStopOrdinals,
   persistStopVisited,
   persistVisited,
@@ -29,8 +30,8 @@ import {
 } from "../lib/cushion";
 import {
   DEFAULT_GPS_REFRESH_MINUTES,
-  GPS_REFRESH_OPTIONS,
   GPS_REFRESH_STORAGE_KEY,
+  MAX_GPS_REFRESH_MINUTES,
   readGpsRefreshInterval,
   rideClockIntervalMs,
   startGpsAutoRefresh,
@@ -91,6 +92,7 @@ import {
   setPosition,
   setRemainingHops,
   setStopDwell,
+  setStopScheduled,
   setStopVisited,
   setVisited,
   wazeUrl,
@@ -104,6 +106,8 @@ import {
   canMoveRouteItem,
   coordsForRouteItem,
   DEFAULT_GAS_MILES_TO_EMPTY,
+  DEFAULT_MEAL_SCHEDULED_MINUTES,
+  DEFAULT_REST_SCHEDULED_MINUTES,
   moveRouteItem,
   opsStopTitle,
   recalculateOpsStops,
@@ -115,7 +119,20 @@ import {
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
 import { CacheClearControl } from "./cache-clear-control";
+import { ClockField, NumberField } from "./number-input-modal";
 import { VisitChecklistModal } from "./visit-checklist-modal";
+
+function gpsIntervalLabel(minutes: number): string {
+  if (minutes <= 0) return "Off";
+  return `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
+function scheduledMinutesFor(stop: OpsStop): number {
+  if (stop.ScheduledMinutes != null) return stop.ScheduledMinutes;
+  return stop.StopType === "rest"
+    ? DEFAULT_REST_SCHEDULED_MINUTES
+    : DEFAULT_MEAL_SCHEDULED_MINUTES;
+}
 
 function writeLegParam(leg: number) {
   const url = new URL(window.location.href);
@@ -794,11 +811,32 @@ export function Ride({
   async function onStopDwell(stop: OpsStop, dwellMinutes: number) {
     const next = setStopDwell(snapshotRef.current, stop.StopId, dwellMinutes);
     publish(next);
+    rememberRide(next);
     try {
       await persistStopDwell(
         stop.StopId,
         next.stops.find((item) => item.StopId === stop.StopId)?.DwellMinutes ??
           0,
+      );
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
+    }
+  }
+
+  async function onStopScheduled(stop: OpsStop, scheduledMinutes: number) {
+    const next = setStopScheduled(
+      snapshotRef.current,
+      stop.StopId,
+      scheduledMinutes,
+    );
+    publish(next);
+    rememberRide(next);
+    try {
+      await persistStopScheduled(
+        stop.StopId,
+        next.stops.find((item) => item.StopId === stop.StopId)
+          ?.ScheduledMinutes ?? scheduledMinutes,
       );
       setSaveError(null);
     } catch {
@@ -982,6 +1020,7 @@ export function Ride({
             else void onStopVisited(stop, false);
           }}
           onDwell={onStopDwell}
+          onScheduled={onStopScheduled}
           onRemove={onRemoveStop}
           onMove={onMove}
         />
@@ -1082,16 +1121,11 @@ export function Ride({
           <section className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-base">
               Miles to empty
-              <input
-                type="number"
-                min={1}
-                className="w-28 border border-neutral-400 px-2 py-2 text-lg"
+              <NumberField
+                label="Miles to empty"
                 value={milesToEmpty}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  if (!Number.isFinite(value)) return;
-                  setMilesToEmpty(Math.max(1, Math.round(value)));
-                }}
+                min={1}
+                onConfirm={setMilesToEmpty}
               />
             </label>
             <button
@@ -1119,23 +1153,19 @@ export function Ride({
         <div className="mt-4 flex flex-col items-start gap-4">
           <label className="flex flex-col gap-1 text-base">
             Auto-refresh GPS
-            <select
-              className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
+            <NumberField
+              label="Auto-refresh GPS"
               value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
-              onChange={(event) => {
-                const value = Number(event.target.value);
+              min={0}
+              max={MAX_GPS_REFRESH_MINUTES}
+              displayValue={gpsIntervalLabel(
+                gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES,
+              )}
+              onConfirm={(value) => {
                 setGpsInterval(value);
                 writeGpsRefreshInterval(value);
               }}
-            >
-              {GPS_REFRESH_OPTIONS.map((minutes) => (
-                <option key={minutes} value={minutes}>
-                  {minutes === 0
-                    ? "Off"
-                    : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
-                </option>
-              ))}
-            </select>
+            />
           </label>
 
           <LegPicker
@@ -1431,6 +1461,7 @@ function IncludedOpsStop({
   milesToEmpty,
   onVisited,
   onDwell,
+  onScheduled,
   onRemove,
   onMove,
 }: {
@@ -1442,6 +1473,7 @@ function IncludedOpsStop({
   milesToEmpty: number;
   onVisited: (stop: OpsStop, visited: boolean) => void;
   onDwell: (stop: OpsStop, minutes: number) => void;
+  onScheduled: (stop: OpsStop, minutes: number) => void;
   onRemove: (stop: OpsStop) => void;
   onMove: (item: RouteItem, direction: "up" | "down") => void;
 }) {
@@ -1489,18 +1521,23 @@ function IncludedOpsStop({
             })}
           </p>
         ) : null}
+        {stop.StopType === "meal" || stop.StopType === "rest" ? (
+          <label className="mt-4 flex items-center gap-2">
+            Time
+            <ClockField
+              label="Time"
+              value={scheduledMinutesFor(stop)}
+              onConfirm={(minutes) => onScheduled(stop, minutes)}
+            />
+          </label>
+        ) : null}
         <label className="stop-card-dwell mt-4 flex items-center gap-2">
           Dwell
-          <input
-            type="number"
-            min={0}
-            className="w-24 border border-neutral-400 px-2 py-2 text-lg"
+          <NumberField
+            label="Dwell"
             value={stop.DwellMinutes}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (!Number.isFinite(value)) return;
-              onDwell(stop, value);
-            }}
+            min={0}
+            onConfirm={(minutes) => onDwell(stop, minutes)}
           />
         </label>
         <div className="stop-card-actions stop-card-button-row mt-4 flex flex-nowrap items-center gap-2 sm:gap-3">

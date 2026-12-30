@@ -36,6 +36,8 @@ describe("GPS refresh interval", () => {
     expect(readGpsRefreshInterval()).toBe(5);
     writeGpsRefreshInterval(10);
     expect(readGpsRefreshInterval()).toBe(10);
+    writeGpsRefreshInterval(3);
+    expect(readGpsRefreshInterval()).toBe(3);
     writeGpsRefreshInterval(0);
     expect(readGpsRefreshInterval()).toBe(0);
   });
@@ -51,7 +53,7 @@ describe("GPS refresh interval", () => {
   });
 
   it("uses the default for invalid stored values", () => {
-    for (const value of ["", "abc", "-1", "3.5", "1000"]) {
+    for (const value of ["", "abc", "-1", "3.5", "1441"]) {
       store.set(GPS_REFRESH_STORAGE_KEY, value);
       expect(readGpsRefreshInterval()).toBe(5);
     }

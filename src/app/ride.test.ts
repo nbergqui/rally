@@ -281,6 +281,28 @@ describe("offline saved ride", () => {
   });
 });
 
+describe("number input fields", () => {
+  it("replaces numeric text boxes with tap-to-open fields", () => {
+    const html = render({
+      stops: [
+        stop("gas", 0, { DwellMinutes: 10 }),
+        stop("meal", 1, { DwellMinutes: 45, ScheduledMinutes: 12 * 60 }),
+        stop("rest", 2, { DwellMinutes: 360, ScheduledMinutes: 22 * 60 + 30 }),
+      ],
+    });
+    expect(html).not.toContain('type="number"');
+    expect(html).toContain("Miles to empty");
+    expect(html).toContain(">250</button>");
+    expect(html).toContain(">10</button>");
+    expect(html).toContain(">45</button>");
+    expect(html).toContain(">360</button>");
+    expect(html).toContain(">12:00 PM</button>");
+    expect(html).toContain(">10:30 PM</button>");
+    expect(html).toContain("Every 5 minutes");
+    expect(html).not.toContain("Every 5 minutes</option>");
+  });
+});
+
 describe("directions cache clear", () => {
   it("renders the clear button after the other bottom controls, unconfirmed", () => {
     const html = render();

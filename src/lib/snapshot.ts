@@ -236,6 +236,18 @@ export function setStopDwell(
   }));
 }
 
+export function setStopScheduled(
+  snapshot: Snapshot,
+  stopId: number,
+  scheduledMinutes: number,
+): Snapshot {
+  const minutes = Math.min(24 * 60 - 1, Math.max(0, Math.round(scheduledMinutes)));
+  return replaceStop(snapshot, stopId, (stop) => ({
+    ...stop,
+    ScheduledMinutes: minutes,
+  }));
+}
+
 export function removeStop(snapshot: Snapshot, stopId: number): Snapshot {
   return parseSnapshot({
     ...snapshot,

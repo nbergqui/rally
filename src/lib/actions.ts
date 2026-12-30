@@ -165,6 +165,29 @@ export async function persistStopDwell(stopId: number, dwellMinutes: number) {
   if (result.count === 0) throw new Error("Stop not found");
 }
 
+export async function persistStopScheduled(
+  stopId: number,
+  scheduledMinutes: number,
+) {
+  const parsed = z
+    .object({
+      stopId: stopIdSchema,
+      scheduledMinutes: z.number().int().min(0).max(24 * 60 - 1),
+    })
+    .parse({
+      stopId,
+      scheduledMinutes: Math.min(
+        24 * 60 - 1,
+        Math.max(0, Math.round(scheduledMinutes)),
+      ),
+    });
+  const result = await getPrisma().rallyStop.updateMany({
+    where: { StopId: parsed.stopId },
+    data: { ScheduledMinutes: parsed.scheduledMinutes },
+  });
+  if (result.count === 0) throw new Error("Stop not found");
+}
+
 export async function persistDeleteStop(stopId: number) {
   const parsed = stopIdSchema.parse(stopId);
   const result = await getPrisma().rallyStop.deleteMany({
