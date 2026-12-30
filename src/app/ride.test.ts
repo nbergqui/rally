@@ -180,3 +180,13 @@ describe("missing travel time warning", () => {
     expect(html).toContain("GPS → A, A → B, B → C and 1 more.");
   });
 });
+
+describe("directions cache clear", () => {
+  it("renders the clear button after the other bottom controls, unconfirmed", () => {
+    const html = render();
+    const button = html.indexOf(">Clear directions cache</button>");
+    expect(button).toBeGreaterThan(html.indexOf("Change leg"));
+    expect(html.indexOf("Change leg")).toBeGreaterThan(html.indexOf("Auto-refresh GPS"));
+    expect(html).not.toContain("Yes, clear cache");
+  });
+});

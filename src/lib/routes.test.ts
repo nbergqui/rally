@@ -67,6 +67,11 @@ const fake = vi.hoisted(() => {
       if (!rows.has(key)) throw new PrismaClientKnownRequestError("P2025");
       rows.set(key, data.ResponseJson);
     },
+    deleteMany: async () => {
+      const count = rows.size;
+      rows.clear();
+      return { count };
+    },
   };
 
   return {
@@ -432,5 +437,67 @@ describe("GPS refresh end to end (client memory + server)", () => {
       "A",
       "C",
     ]);
+  });
+});
+
+describe("deleteDirectionsCache", () => {
+  it("deletes every cached row so the next lookup calls Azure", async () => {
+    const requests = plannedHopRequests(ride());
+    await routes.getHops(requests);
+    fetchDirections().mockClear();
+
+    expect(await routes.deleteDirectionsCache()).toBe(3);
+    expect(fake.rows.size).toBe(0);
+    await routes.getHops(requests);
+    expect(azureCalls()).toEqual(["A->B", "B->C", "C->D"]);
+  });
+
+  it("lets an unroutable pair be tried again", async () => {
+    const [ab] = plannedHopRequests(ride());
+    fetchDirections().mockRejectedValueOnce(new azure.AzureDirectionsError(400));
+    expect(await routes.getHops([ab])).toEqual([]);
+
+    await routes.deleteDirectionsCache();
+    expect(await routes.getHops([ab])).toHaveLength(1);
+  });
+
+  it("surfaces a database failure", async () => {
+    vi.spyOn(fake.prisma.rallyDirectionsCache, "deleteMany").mockRejectedValueOnce(
+      new Error("database unavailable"),
+    );
+    await expect(routes.deleteDirectionsCache()).rejects.toThrow("database unavailable");
+  });
+
+  it("refills the ride after a clear and keeps GPS refresh to one Azure call", async () => {
+    const { clearCacheAndReloadHops } = await import("./cache-clear");
+    const memory = new HopMemory();
+    const loaded = setPosition(ride(), gps1);
+    await memory.load(
+      [...plannedHopRequests(loaded), ...remainingHopRequests(loaded)],
+      routes.getHops,
+    );
+    fetchDirections().mockClear();
+    fetchDirections().mockImplementation(async () => azureRoute(16093.4, 1200));
+
+    const result = await clearCacheAndReloadHops({
+      clearCache: routes.deleteDirectionsCache,
+      memory,
+      fetchHops: routes.getHops,
+      currentSnapshot: () => loaded,
+      onCleared: () => {},
+    });
+    expect(result).toEqual({ kind: "cleared", removed: 4, missing: 0 });
+    expect(azureCalls()).toEqual(["A->B", "B->C", "C->D", "CURRENT_LOCATION->A"]);
+    expect(
+      memory.hopsFor(remainingHopRequests(loaded)).map((hop) => hop.travelTimeMinutes),
+    ).toEqual([20, 20, 20, 20]);
+
+    fetchDirections().mockClear();
+    const requests = remainingHopRequests(setPosition(loaded, gps2));
+    await memory.loadGpsRefresh(requests, ({ live, cachedOnly }) =>
+      routes.getGpsRefreshHops(live, cachedOnly),
+    );
+    expect(azureCalls()).toEqual(["CURRENT_LOCATION->A"]);
+    expect(memory.hopsFor(requests)).toHaveLength(4);
   });
 });
