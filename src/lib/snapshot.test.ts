@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activeLegRecord,
+  addClockStop,
   availableOnLeg,
   canMoveDown,
   canMoveUp,
@@ -9,10 +10,12 @@ import {
   includedOnLeg,
   legHasStarted,
   moveBonus,
+  nextTempStopId,
   plannedHopRequests,
   remainingBonusHopRequests,
   remainingHopRequests,
   applyBonusLayoverDefault,
+  replaceCreatedStop,
   setActiveLeg,
   setInclude,
   setLayover,
@@ -21,6 +24,7 @@ import {
   setVisited,
   type Bonus,
   type Leg,
+  type OpsStop,
   type Snapshot,
 } from "./snapshot";
 
@@ -484,5 +488,86 @@ describe("snapshot edits", () => {
       gpsHopRequest(withPosition),
       ...remainingBonusHopRequests(withPosition),
     ]);
+  });
+});
+
+describe("addClockStop", () => {
+  const start = snapshot([
+    bonus({ BonusCode: "START", BonusID: 1, Ordinal: 10, Points: 0 }),
+    bonus({ BonusCode: "END", BonusID: 2, Ordinal: 30, Points: 0 }),
+  ]);
+
+  it("appends a meal after the last included item using default meal settings", () => {
+    const next = addClockStop(start, "meal", -1);
+    expect(next.stops).toHaveLength(1);
+    expect(next.stops[0]).toMatchObject({
+      StopId: -1,
+      Leg: LEG,
+      StopType: "meal",
+      Ordinal: 31,
+      DwellMinutes: 45,
+      Visited: false,
+      ScheduledMinutes: 12 * 60,
+    });
+  });
+
+  it("appends a rest using the current rest defaults from settings", () => {
+    const withSettings: Snapshot = {
+      ...start,
+      settings: {
+        gasMilesToEmpty: 180,
+        gasDwellMinutes: 12,
+        mealScheduledMinutes: 13 * 60,
+        mealDwellMinutes: 30,
+        restScheduledMinutes: 21 * 60,
+        restDwellMinutes: 300,
+        bonusLayoverMinutes: 8,
+        gpsRefreshMinutes: 10,
+      },
+    };
+    const next = addClockStop(withSettings, "rest", -2);
+    expect(next.stops[0]).toMatchObject({
+      StopType: "rest",
+      Ordinal: 31,
+      DwellMinutes: 300,
+      ScheduledMinutes: 21 * 60,
+    });
+  });
+
+  it("places a later add after an existing stop at the end of the route", () => {
+    const withMeal = addClockStop(start, "meal", -1);
+    const next = addClockStop(withMeal, "rest", -2);
+    expect(next.stops.map((stop) => [stop.StopType, stop.Ordinal])).toEqual([
+      ["meal", 31],
+      ["rest", 32],
+    ]);
+  });
+
+  it("does not change existing gas stops", () => {
+    const gas: OpsStop = {
+      StopId: 9,
+      Leg: LEG,
+      StopType: "gas",
+      Ordinal: 20,
+      DwellMinutes: 10,
+      Visited: false,
+      ScheduledMinutes: null,
+    };
+    const withGas = { ...start, stops: [gas] };
+    const next = addClockStop(withGas, "meal", -1);
+    expect(next.stops.find((stop) => stop.StopId === 9)).toEqual(gas);
+    expect(next.stops).toHaveLength(2);
+  });
+
+  it("uses a temporary id below existing stop ids", () => {
+    expect(nextTempStopId(start)).toBe(-1);
+    expect(nextTempStopId(addClockStop(start, "meal", -1))).toBe(-2);
+  });
+
+  it("replaces the temporary id with the saved stop", () => {
+    const added = addClockStop(start, "meal", -1);
+    const saved: OpsStop = { ...added.stops[0], StopId: 44 };
+    const committed = replaceCreatedStop(added, -1, saved);
+    expect(committed.stops).toEqual([saved]);
   });
 });

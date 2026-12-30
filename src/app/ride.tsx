@@ -5,6 +5,7 @@ import {
   clearDirectionsCache,
   fetchGpsRefreshHops,
   fetchHops,
+  persistCreateStop,
   persistDeleteStop,
   persistInclude,
   persistLayover,
@@ -81,6 +82,7 @@ import {
   writeRideSnapshot,
 } from "../lib/ride-snapshot";
 import {
+  addClockStop,
   availableOnLeg,
   canMoveDown,
   canMoveUp,
@@ -90,8 +92,10 @@ import {
   orderedLegs,
   plannedHopRequests,
   remainingBonusHopRequests,
+  nextTempStopId,
   remainingHopRequests,
   removeStop,
+  replaceCreatedStop,
   replaceStopsForActiveLeg,
   applyBonusLayoverDefault,
   setActiveLeg,
@@ -863,6 +867,34 @@ export function Ride({
     }
   }
 
+  async function onAddClockStop(stopType: "meal" | "rest") {
+    const current = snapshotRef.current;
+    const tempId = nextTempStopId(current);
+    const next = addClockStop(current, stopType, tempId);
+    const created = next.stops.find((stop) => stop.StopId === tempId);
+    if (!created) return;
+    const rev = ++revision.current;
+    publish(next);
+    rememberRide(next);
+    try {
+      const saved = await persistCreateStop({
+        Leg: created.Leg,
+        StopType: created.StopType,
+        Ordinal: created.Ordinal,
+        DwellMinutes: created.DwellMinutes,
+        Visited: created.Visited,
+        ScheduledMinutes: created.ScheduledMinutes,
+      });
+      const committed = replaceCreatedStop(snapshotRef.current, tempId, saved);
+      publish(committed);
+      rememberRide(committed);
+      await refreshHops(committed, rev, "remaining");
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
+    }
+  }
+
   async function onRemoveStop(stop: OpsStop) {
     const rev = ++revision.current;
     const next = removeStop(snapshotRef.current, stop.StopId);
@@ -1197,6 +1229,22 @@ export function Ride({
           >
             {showOpsStops ? "Hide stops" : "Show stops"}
           </button>
+          <div className="flex flex-wrap items-start gap-3">
+            <button
+              type="button"
+              className="min-h-11 border border-neutral-400 px-4 text-lg"
+              onClick={() => void onAddClockStop("meal")}
+            >
+              Add meal stop
+            </button>
+            <button
+              type="button"
+              className="min-h-11 border border-neutral-400 px-4 text-lg"
+              onClick={() => void onAddClockStop("rest")}
+            >
+              Add rest stop
+            </button>
+          </div>
         </div>
       </details>
 

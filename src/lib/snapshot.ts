@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  rideSettingsOf,
   rideSettingsSchema,
   type RideSettings,
 } from "./ride-settings";
@@ -259,6 +260,64 @@ export function removeStop(snapshot: Snapshot, stopId: number): Snapshot {
   return parseSnapshot({
     ...snapshot,
     stops: snapshot.stops.filter((stop) => stop.StopId !== stopId),
+  });
+}
+
+/** Temporary client id for a stop that has not been saved yet. */
+export function nextTempStopId(snapshot: Snapshot): number {
+  let min = 0;
+  for (const stop of snapshot.stops) {
+    if (stop.StopId < min) min = stop.StopId;
+  }
+  return min - 1;
+}
+
+/**
+ * Append a meal or rest stop after the last included item on the active leg
+ * (end of Upcoming when visit stays in order). Dwell and scheduled time come
+ * from the current ride settings. Gas stops are not added here.
+ */
+export function addClockStop(
+  snapshot: Snapshot,
+  stopType: "meal" | "rest",
+  stopId: number,
+): Snapshot {
+  const settings = rideSettingsOf(snapshot);
+  const ordinals = includedRouteOrdinals(snapshot);
+  const ordinal = ordinals.length > 0 ? Math.max(...ordinals) + 1 : 10;
+  const stop: OpsStop = {
+    StopId: stopId,
+    Leg: snapshot.activeLeg,
+    StopType: stopType,
+    Ordinal: ordinal,
+    DwellMinutes:
+      stopType === "meal" ? settings.mealDwellMinutes : settings.restDwellMinutes,
+    Visited: false,
+    ScheduledMinutes:
+      stopType === "meal"
+        ? settings.mealScheduledMinutes
+        : settings.restScheduledMinutes,
+  };
+  return parseSnapshot({
+    ...snapshot,
+    stops: [...snapshot.stops, stop],
+  });
+}
+
+/** Replace a temporary stop id with the row returned from persist. */
+export function replaceCreatedStop(
+  snapshot: Snapshot,
+  tempStopId: number,
+  saved: OpsStop,
+): Snapshot {
+  if (!snapshot.stops.some((stop) => stop.StopId === tempStopId)) {
+    return snapshot;
+  }
+  return parseSnapshot({
+    ...snapshot,
+    stops: snapshot.stops.map((stop) =>
+      stop.StopId === tempStopId ? saved : stop,
+    ),
   });
 }
 

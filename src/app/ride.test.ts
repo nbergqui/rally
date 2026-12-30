@@ -209,6 +209,8 @@ describe("collapsible ride lists", () => {
     expect(stops).toContain("Miles to empty");
     expect(stops).toContain(">Recalculate all</button>");
     expect(stops).toContain(">Hide stops</button>");
+    expect(stops).toContain(">Add meal stop</button>");
+    expect(stops).toContain(">Add rest stop</button>");
     expect(stops).not.toContain("Auto-refresh GPS");
     expect(stops).not.toContain("Change leg");
     expect(stops).not.toContain("Clear directions cache");
@@ -227,6 +229,23 @@ describe("collapsible ride lists", () => {
     expect(admin).not.toContain("Miles to empty");
     expect(admin).not.toContain(">Recalculate all</button>");
     expect(admin).not.toContain(">Hide stops</button>");
+    expect(admin).not.toContain(">Add meal stop</button>");
+    expect(admin).not.toContain(">Add rest stop</button>");
+  });
+});
+
+describe("add meal or rest stop", () => {
+  it("places the add controls under Stops", () => {
+    const html = render();
+    expect(html.indexOf(">Add meal stop</button>")).toBeGreaterThan(
+      html.indexOf(">Stops</h2>"),
+    );
+    expect(html.indexOf(">Add rest stop</button>")).toBeGreaterThan(
+      html.indexOf(">Add meal stop</button>"),
+    );
+    expect(html.indexOf(">Admin</h2>")).toBeGreaterThan(
+      html.indexOf(">Add rest stop</button>"),
+    );
   });
 });
 
