@@ -48,5 +48,6 @@ describe("shared number input", () => {
     expect(html).toContain(">Clear</button>");
     expect(html).toContain(">Cancel</button>");
     expect(html).toContain(">Done</button>");
+    expect(html).toContain('class="number-input-modal"');
   });
 });

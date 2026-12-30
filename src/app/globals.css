@@ -118,13 +118,16 @@ summary::-webkit-details-marker {
 
 .number-input-modal {
   position: fixed;
-  inset: 0;
-  margin: auto;
+  top: 0.75rem;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  margin: 0 auto;
   width: calc(100% - 1.5rem);
   max-width: 28rem;
   max-height: calc(100dvh - 1.5rem);
   padding: 0;
-  overflow: hidden;
+  overflow: auto;
   border: 1px solid #d4d4d4;
   border-radius: 0.5rem;
   background: #ffffff;
@@ -134,6 +137,11 @@ summary::-webkit-details-marker {
 .number-input-modal[open] {
   display: flex;
   flex-direction: column;
+}
+
+.number-input-modal button {
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .number-input-modal:focus {
