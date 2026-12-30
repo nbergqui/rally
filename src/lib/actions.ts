@@ -238,6 +238,34 @@ export async function persistDeleteStop(stopId: number) {
   if (result.count === 0) throw new Error("Stop not found");
 }
 
+const createClockStopSchema = stopSchema.omit({ StopId: true }).extend({
+  StopType: z.enum(["meal", "rest"]),
+});
+
+/** Insert one meal or rest stop on a leg. Same RallyStop columns as recalculate. */
+export async function persistCreateStop(input: unknown): Promise<OpsStop> {
+  const parsed = createClockStopSchema.parse(input);
+  const row = await getPrisma().rallyStop.create({
+    data: {
+      Leg: parsed.Leg,
+      StopType: parsed.StopType,
+      Ordinal: parsed.Ordinal,
+      DwellMinutes: parsed.DwellMinutes,
+      Visited: parsed.Visited,
+      ScheduledMinutes: parsed.ScheduledMinutes,
+    },
+  });
+  return {
+    StopId: row.StopId,
+    Leg: row.Leg,
+    StopType: row.StopType as OpsStop["StopType"],
+    Ordinal: row.Ordinal,
+    DwellMinutes: row.DwellMinutes,
+    Visited: row.Visited,
+    ScheduledMinutes: row.ScheduledMinutes,
+  };
+}
+
 const stopOrdinalUpdateSchema = z.array(
   z.object({
     StopId: stopIdSchema,
