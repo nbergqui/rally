@@ -21,6 +21,14 @@ import {
   type OpsStop,
   type Position,
 } from "./snapshot";
+import {
+  SETTINGS_ROW_ID,
+  normalizeRideSettings,
+  rideSettingsFromRow,
+  rideSettingsSchema,
+  rideSettingsToRow,
+  type RideSettings,
+} from "./ride-settings";
 
 const bonusCodeSchema = z.string().min(1);
 
@@ -47,6 +55,40 @@ export async function fetchGpsRefreshHops(input: unknown): Promise<Hop[]> {
 /** Delete every cached directions row. Returns how many were removed. */
 export async function clearDirectionsCache(): Promise<number> {
   return deleteDirectionsCache();
+}
+
+/** Save the singleton ride defaults. Every device reads the same row. */
+export async function persistSettings(input: unknown): Promise<RideSettings> {
+  const settings = normalizeRideSettings(rideSettingsSchema.parse(input));
+  const row = await getPrisma().rallySettings.upsert({
+    where: { SettingsId: SETTINGS_ROW_ID },
+    create: {
+      SettingsId: SETTINGS_ROW_ID,
+      ...rideSettingsToRow(settings),
+    },
+    update: rideSettingsToRow(settings),
+  });
+  return rideSettingsFromRow(row);
+}
+
+/** Set layover on every included bonus on a leg to the current default. */
+export async function persistLayoverForLeg(
+  leg: number,
+  layoverMinutes: number,
+): Promise<void> {
+  const parsed = z
+    .object({
+      leg: z.number().int(),
+      layoverMinutes: z.number().int().min(0),
+    })
+    .parse({
+      leg,
+      layoverMinutes: Math.max(0, Math.round(layoverMinutes)),
+    });
+  await getPrisma().rallyBonuses.updateMany({
+    where: { Leg: parsed.leg, Include: true },
+    data: { LayoverMinutes: parsed.layoverMinutes },
+  });
 }
 
 export async function loadLastKnownPosition(): Promise<Position | null> {

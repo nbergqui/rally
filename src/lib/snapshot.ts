@@ -1,6 +1,11 @@
 import { z } from "zod";
+import {
+  rideSettingsSchema,
+  type RideSettings,
+} from "./ride-settings";
 
 export const CURRENT_LOCATION = "CURRENT_LOCATION";
+export type { RideSettings };
 
 export const STOP_TYPES = ["gas", "meal", "rest"] as const;
 
@@ -57,6 +62,8 @@ export const snapshotSchema = z.object({
   hops: z.array(hopSchema),
   position: positionSchema.nullable(),
   remainingHops: z.array(hopSchema),
+  /** Shared ride defaults. Optional so older offline snapshots still load. */
+  settings: rideSettingsSchema.optional(),
 });
 
 export const hopRequestSchema = z.object({
@@ -408,6 +415,29 @@ export function setLayover(
     ...bonus,
     LayoverMinutes: minutes,
   }));
+}
+
+export function setRideSettings(
+  snapshot: Snapshot,
+  settings: RideSettings,
+): Snapshot {
+  return parseSnapshot({ ...snapshot, settings });
+}
+
+/** Apply the current bonus layover default to included bonuses on the active leg. */
+export function applyBonusLayoverDefault(
+  snapshot: Snapshot,
+  layoverMinutes: number,
+): Snapshot {
+  const minutes = Math.max(0, Math.round(layoverMinutes));
+  return parseSnapshot({
+    ...snapshot,
+    bonuses: snapshot.bonuses.map((bonus) =>
+      bonus.Leg === snapshot.activeLeg && bonus.Include
+        ? { ...bonus, LayoverMinutes: minutes }
+        : bonus,
+    ),
+  });
 }
 
 export function canMoveUp(snapshot: Snapshot, bonusCode: string): boolean {

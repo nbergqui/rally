@@ -99,6 +99,25 @@ describe("ride snapshot storage", () => {
     );
   });
 
+  it("round-trips saved ride settings and still loads older snapshots", () => {
+    const ride = snapshot({
+      settings: {
+        gasMilesToEmpty: 180,
+        gasDwellMinutes: 12,
+        mealScheduledMinutes: 13 * 60,
+        mealDwellMinutes: 30,
+        restScheduledMinutes: 21 * 60,
+        restDwellMinutes: 300,
+        bonusLayoverMinutes: 8,
+        gpsRefreshMinutes: 10,
+      },
+    });
+    writeRideSnapshot(ride);
+    expect(readRideSnapshot()?.settings?.gasMilesToEmpty).toBe(180);
+    writeRideSnapshot(snapshot());
+    expect(readRideSnapshot()?.settings).toBeUndefined();
+  });
+
   it("rejects invalid stored JSON and invalid snapshot shapes", () => {
     localStorage.setItem(RIDE_SNAPSHOT_STORAGE_KEY, "{not-json");
     expect(readRideSnapshot()).toBeNull();

@@ -15,18 +15,27 @@ import {
   unvisitedIncluded,
 } from "./snapshot";
 import { resolveEtaTimeZone } from "./timezone";
+import {
+  DEFAULT_GAS_DWELL_MINUTES,
+  DEFAULT_GAS_MILES_TO_EMPTY,
+  DEFAULT_MEAL_DWELL_MINUTES,
+  DEFAULT_MEAL_SCHEDULED_MINUTES,
+  DEFAULT_REST_DWELL_MINUTES,
+  DEFAULT_REST_SCHEDULED_MINUTES,
+  rideSettingsOf,
+  type RideSettings,
+} from "./ride-settings";
 
 export { STOP_TYPES };
 export type { OpsStop, StopType };
-
-export const DEFAULT_GAS_MILES_TO_EMPTY = 250;
-export const DEFAULT_GAS_DWELL_MINUTES = 10;
-export const DEFAULT_MEAL_DWELL_MINUTES = 45;
-export const DEFAULT_REST_DWELL_MINUTES = 360;
-/** 12:00 pm local */
-export const DEFAULT_MEAL_SCHEDULED_MINUTES = 12 * 60;
-/** 10:30 pm local */
-export const DEFAULT_REST_SCHEDULED_MINUTES = 22 * 60 + 30;
+export {
+  DEFAULT_GAS_DWELL_MINUTES,
+  DEFAULT_GAS_MILES_TO_EMPTY,
+  DEFAULT_MEAL_DWELL_MINUTES,
+  DEFAULT_MEAL_SCHEDULED_MINUTES,
+  DEFAULT_REST_DWELL_MINUTES,
+  DEFAULT_REST_SCHEDULED_MINUTES,
+};
 
 export type RouteItem =
   | { kind: "bonus"; key: string; ordinal: number; bonus: Bonus }
@@ -110,14 +119,17 @@ export function canToggleVisited(snapshot: Snapshot, key: string): boolean {
   return visitControlFor(snapshot, key) != null;
 }
 
-export function defaultDwellMinutes(type: StopType): number {
+export function defaultDwellMinutes(
+  type: StopType,
+  settings: RideSettings = rideSettingsOf({}),
+): number {
   switch (type) {
     case "gas":
-      return DEFAULT_GAS_DWELL_MINUTES;
+      return settings.gasDwellMinutes;
     case "meal":
-      return DEFAULT_MEAL_DWELL_MINUTES;
+      return settings.mealDwellMinutes;
     case "rest":
-      return DEFAULT_REST_DWELL_MINUTES;
+      return settings.restDwellMinutes;
   }
 }
 
@@ -345,7 +357,7 @@ export function plannedGasMilesByHop(
 export function gasHopPosition(
   snapshot: Snapshot,
   itemKey: string,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  milesToEmpty: number = rideSettingsOf(snapshot).gasMilesToEmpty,
 ): GasHopPosition | null {
   const { prev, next } = flankingBonuses(snapshot, itemKey);
   if (!prev || !next) return null;
@@ -379,7 +391,7 @@ export function gasHopPosition(
     includedOnLeg(snapshot),
     snapshot.hops,
     Math.max(1, Math.round(milesToEmpty)),
-    DEFAULT_GAS_MILES_TO_EMPTY,
+    rideSettingsOf(snapshot).gasMilesToEmpty,
     snapshot.remainingHops,
     unvisitedIncluded(snapshot),
   );
@@ -403,7 +415,7 @@ export function gasHopPosition(
 export function coordsForRouteItem(
   snapshot: Snapshot,
   item: RouteItem,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  milesToEmpty: number = rideSettingsOf(snapshot).gasMilesToEmpty,
 ): { latitude: number | null; longitude: number | null } {
   if (item.kind === "bonus") {
     return { latitude: item.bonus.Latitude, longitude: item.bonus.Longitude };
@@ -611,6 +623,7 @@ export function placeGasAlongBonuses(
   subsequentMiles: number = DEFAULT_GAS_MILES_TO_EMPTY,
   remainingHops: Hop[] = [],
   unvisited: Bonus[] = bonuses.filter((bonus) => !bonus.Visited),
+  gasDwellMinutes: number = DEFAULT_GAS_DWELL_MINUTES,
 ): PlannedNode[] {
   const asBonusesOnly = () =>
     bonuses.map((bonus): PlannedNode => ({ kind: "bonus", bonus }));
@@ -671,7 +684,7 @@ export function placeGasAlongBonuses(
         rebuilt.push({
           kind: "stop",
           stopType: "gas",
-          dwellMinutes: DEFAULT_GAS_DWELL_MINUTES,
+          dwellMinutes: gasDwellMinutes,
           scheduledMinutes: null,
           visited: false,
         });
@@ -809,13 +822,15 @@ function rebuildGasPreservingClockStopsWithMiles(
 ): PlannedNode[] {
   const bonuses = includedOnLeg(snapshot);
   const miles = Math.max(1, Math.round(milesToEmpty));
+  const settings = rideSettingsOf(snapshot);
   const gasNodes = placeGasAlongBonuses(
     bonuses,
     snapshot.hops,
     miles,
-    DEFAULT_GAS_MILES_TO_EMPTY,
+    settings.gasMilesToEmpty,
     snapshot.remainingHops,
     unvisitedIncluded(snapshot),
+    settings.gasDwellMinutes,
   );
   const gasesAfter = gasesAfterBonusCode(gasNodes);
   const preserved = routeItemsOnLeg(snapshot).filter(
@@ -879,11 +894,12 @@ function seedMealAndRestWhenNoneExist(
   const referenceTime = new Date(leg.StartTime);
   const days = legLocalDays(leg.StartTime, leg.CheckpointTime, timeZone);
 
+  const settings = rideSettingsOf(snapshot);
   let next = nodes;
   for (const day of days) {
     const mealAt = localDayTimeToUtc(
       day,
-      DEFAULT_MEAL_SCHEDULED_MINUTES,
+      settings.mealScheduledMinutes,
       timeZone,
     );
     next = insertClockStop(
@@ -892,14 +908,14 @@ function seedMealAndRestWhenNoneExist(
       referenceTime,
       mealAt,
       "meal",
-      DEFAULT_MEAL_DWELL_MINUTES,
-      DEFAULT_MEAL_SCHEDULED_MINUTES,
+      settings.mealDwellMinutes,
+      settings.mealScheduledMinutes,
     );
   }
   for (const day of days) {
     const restAt = localDayTimeToUtc(
       day,
-      DEFAULT_REST_SCHEDULED_MINUTES,
+      settings.restScheduledMinutes,
       timeZone,
     );
     next = insertClockStop(
@@ -908,8 +924,8 @@ function seedMealAndRestWhenNoneExist(
       referenceTime,
       restAt,
       "rest",
-      DEFAULT_REST_DWELL_MINUTES,
-      DEFAULT_REST_SCHEDULED_MINUTES,
+      settings.restDwellMinutes,
+      settings.restScheduledMinutes,
     );
   }
   return next;
@@ -921,7 +937,7 @@ function seedMealAndRestWhenNoneExist(
  */
 export function recalculateOpsStops(
   snapshot: Snapshot,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  milesToEmpty: number = rideSettingsOf(snapshot).gasMilesToEmpty,
 ): RecalculateStopsResult {
   let nodes = rebuildGasPreservingClockStopsWithMiles(snapshot, milesToEmpty);
   nodes = seedMealAndRestWhenNoneExist(nodes, snapshot);
@@ -931,7 +947,7 @@ export function recalculateOpsStops(
 /** Gas-only rebuild; keeps existing meal/rest and does not add missing ones. */
 export function recalculateGasStops(
   snapshot: Snapshot,
-  milesToEmpty: number = DEFAULT_GAS_MILES_TO_EMPTY,
+  milesToEmpty: number = rideSettingsOf(snapshot).gasMilesToEmpty,
 ): RecalculateStopsResult {
   const nodes = rebuildGasPreservingClockStopsWithMiles(snapshot, milesToEmpty);
   return packNodes(nodes, snapshot.activeLeg);

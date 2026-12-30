@@ -215,6 +215,13 @@ describe("collapsible ride lists", () => {
 
     const admin = sectionBody(html, "Admin");
     expect(admin).toContain("Auto-refresh GPS");
+    expect(admin).toContain("Gas miles to empty");
+    expect(admin).toContain("Gas dwell (minutes)");
+    expect(admin).toContain("Meal time");
+    expect(admin).toContain("Meal dwell (minutes)");
+    expect(admin).toContain("Rest time");
+    expect(admin).toContain("Rest dwell (minutes)");
+    expect(admin).toContain("Bonus layover (minutes)");
     expect(admin).toContain("Change leg");
     expect(admin).toContain(">Clear directions cache</button>");
     expect(admin).not.toContain("Miles to empty");
@@ -292,6 +299,7 @@ describe("number input fields", () => {
     });
     expect(html).not.toContain('type="number"');
     expect(html).toContain("Miles to empty");
+    expect(html).toContain("Gas miles to empty");
     expect(html).toContain(">250</button>");
     expect(html).toContain(">10</button>");
     expect(html).toContain(">45</button>");
@@ -300,6 +308,31 @@ describe("number input fields", () => {
     expect(html).toContain(">10:30 PM</button>");
     expect(html).toContain("Every 5 minutes");
     expect(html).not.toContain("Every 5 minutes</option>");
+  });
+});
+
+describe("configurable ride defaults", () => {
+  it("shows custom settings and uses gas miles for the Stops field", () => {
+    const html = render({
+      settings: {
+        gasMilesToEmpty: 180,
+        gasDwellMinutes: 12,
+        mealScheduledMinutes: 13 * 60,
+        mealDwellMinutes: 30,
+        restScheduledMinutes: 21 * 60,
+        restDwellMinutes: 300,
+        bonusLayoverMinutes: 8,
+        gpsRefreshMinutes: 10,
+      },
+    });
+    expect(html).toContain(">180</button>");
+    expect(html).toContain(">12</button>");
+    expect(html).toContain(">30</button>");
+    expect(html).toContain(">300</button>");
+    expect(html).toContain(">8</button>");
+    expect(html).toContain(">1:00 PM</button>");
+    expect(html).toContain(">9:00 PM</button>");
+    expect(html).toContain("Every 10 minutes");
   });
 });
 

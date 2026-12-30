@@ -56,6 +56,19 @@ model RallyLeg {
   StartTime      DateTime? @db.DateTime
 }
 
+/// Singleton ride defaults (SettingsId is always 1). Shared by every device.
+model RallySettings {
+  SettingsId            Int @id(map: "PK_RallySettings") @default(1)
+  GasMilesToEmpty       Int @default(250, map: "DF_RallySettings_GasMilesToEmpty")
+  GasDwellMinutes       Int @default(10, map: "DF_RallySettings_GasDwellMinutes")
+  MealScheduledMinutes  Int @default(720, map: "DF_RallySettings_MealScheduledMinutes")
+  MealDwellMinutes      Int @default(45, map: "DF_RallySettings_MealDwellMinutes")
+  RestScheduledMinutes  Int @default(1350, map: "DF_RallySettings_RestScheduledMinutes")
+  RestDwellMinutes      Int @default(360, map: "DF_RallySettings_RestDwellMinutes")
+  BonusLayoverMinutes   Int @default(5, map: "DF_RallySettings_BonusLayoverMinutes")
+  GpsRefreshMinutes     Int @default(5, map: "DF_RallySettings_GpsRefreshMinutes")
+}
+
 /// Append-only GPS fix history for the rider (latest = max UpdatedAt / Id).
 model RallyRiderPosition {
   Id        Int      @id(map: "PK_RallyRiderPosition") @default(autoincrement())

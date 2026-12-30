@@ -7,9 +7,12 @@ import {
   fetchHops,
   persistDeleteStop,
   persistInclude,
+  persistLayover,
+  persistLayoverForLeg,
   persistPositionFixes,
   persistOrdinals,
   persistReplaceStopsForLeg,
+  persistSettings,
   persistStopDwell,
   persistStopScheduled,
   persistStopOrdinals,
@@ -30,13 +33,17 @@ import {
 } from "../lib/cushion";
 import {
   DEFAULT_GPS_REFRESH_MINUTES,
-  GPS_REFRESH_STORAGE_KEY,
   MAX_GPS_REFRESH_MINUTES,
   readGpsRefreshInterval,
   rideClockIntervalMs,
   startGpsAutoRefresh,
   writeGpsRefreshInterval,
 } from "../lib/gps-auto-refresh";
+import {
+  normalizeRideSettings,
+  rideSettingsOf,
+  type RideSettings,
+} from "../lib/ride-settings";
 import { HopMemory } from "../lib/hop-memory";
 import {
   gpsRefreshMissingHops,
@@ -86,11 +93,14 @@ import {
   remainingHopRequests,
   removeStop,
   replaceStopsForActiveLeg,
+  applyBonusLayoverDefault,
   setActiveLeg,
   setInclude,
+  setLayover,
   setPlannedHops,
   setPosition,
   setRemainingHops,
+  setRideSettings,
   setStopDwell,
   setStopScheduled,
   setStopVisited,
@@ -105,9 +115,6 @@ import {
 import {
   canMoveRouteItem,
   coordsForRouteItem,
-  DEFAULT_GAS_MILES_TO_EMPTY,
-  DEFAULT_MEAL_SCHEDULED_MINUTES,
-  DEFAULT_REST_SCHEDULED_MINUTES,
   moveRouteItem,
   opsStopTitle,
   recalculateOpsStops,
@@ -127,11 +134,17 @@ function gpsIntervalLabel(minutes: number): string {
   return `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 }
 
-function scheduledMinutesFor(stop: OpsStop): number {
+function scheduledMinutesFor(stop: OpsStop, snapshot: Snapshot): number {
   if (stop.ScheduledMinutes != null) return stop.ScheduledMinutes;
+  const settings = rideSettingsOf(snapshot);
   return stop.StopType === "rest"
-    ? DEFAULT_REST_SCHEDULED_MINUTES
-    : DEFAULT_MEAL_SCHEDULED_MINUTES;
+    ? settings.restScheduledMinutes
+    : settings.mealScheduledMinutes;
+}
+
+function initialGpsInterval(snapshot: Snapshot): number {
+  if (snapshot.settings) return rideSettingsOf(snapshot).gpsRefreshMinutes;
+  return readGpsRefreshInterval();
 }
 
 function writeLegParam(leg: number) {
@@ -231,7 +244,9 @@ export function Ride({
     Record<string, Record<string, boolean>>
   >({});
   const [checklistKey, setChecklistKey] = useState<string | null>(null);
-  const [milesToEmpty, setMilesToEmpty] = useState(DEFAULT_GAS_MILES_TO_EMPTY);
+  const [milesToEmpty, setMilesToEmpty] = useState(
+    () => rideSettingsOf(initial).gasMilesToEmpty,
+  );
   const [showOpsStops, setShowOpsStops] = useState(true);
   const revision = useRef(0);
   const snapshotRef = useRef(snapshot);
@@ -247,7 +262,9 @@ export function Ride({
   const initialLoading = useRef(true);
   const initialLoad = useRef<Promise<void> | null>(null);
   const needsDriveTimeRecovery = useRef(false);
-  const [gpsInterval, setGpsInterval] = useState<number | null>(null);
+  const [gpsInterval, setGpsInterval] = useState<number | null>(() =>
+    initialGpsInterval(initial),
+  );
   const [offlineNotice, setOfflineNotice] = useState(openedFromSaved);
   const pendingPositions = useSyncExternalStore(
     subscribePositionQueue,
@@ -572,14 +589,9 @@ export function Ride({
   refreshGpsRef.current = refreshGps;
 
   useEffect(() => {
-    setGpsInterval(readGpsRefreshInterval());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === GPS_REFRESH_STORAGE_KEY || event.key === null) {
-        setGpsInterval(readGpsRefreshInterval());
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    const minutes = initialGpsInterval(snapshotRef.current);
+    setGpsInterval(minutes);
+    writeGpsRefreshInterval(minutes);
   }, []);
 
   useEffect(() => {
@@ -689,12 +701,16 @@ export function Ride({
 
   async function onInclude(bonus: Bonus, include: boolean) {
     const rev = ++revision.current;
-    const next = setInclude(
+    let next = setInclude(
       snapshotRef.current,
       bonus.BonusCode,
       include,
       new Date(),
     );
+    const layover = rideSettingsOf(next).bonusLayoverMinutes;
+    if (include) {
+      next = setLayover(next, bonus.BonusCode, layover);
+    }
     setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     publish(next);
     try {
@@ -704,6 +720,9 @@ export function Ride({
         include,
         include ? saved?.Ordinal : undefined,
       );
+      if (include) {
+        await persistLayover(bonus.BonusCode, layover);
+      }
     } catch {
       setSaveError("Not saved");
       return;
@@ -869,10 +888,14 @@ export function Ride({
       return;
     }
     const planned = recalculateOpsStops(current, milesToEmpty);
-    const optimistic = replaceStopsForActiveLeg(
-      current,
-      planned.stops,
-      planned.bonusOrdinals,
+    const layover = rideSettingsOf(current).bonusLayoverMinutes;
+    const optimistic = applyBonusLayoverDefault(
+      replaceStopsForActiveLeg(
+        current,
+        planned.stops,
+        planned.bonusOrdinals,
+      ),
+      layover,
     );
     const rev = ++revision.current;
     publish(optimistic);
@@ -884,13 +907,44 @@ export function Ride({
         ),
         bonusOrdinals: planned.bonusOrdinals,
       });
-      const committed = replaceStopsForActiveLeg(
-        snapshotRef.current,
-        saved,
-        planned.bonusOrdinals,
+      await persistLayoverForLeg(current.activeLeg, layover);
+      const committed = applyBonusLayoverDefault(
+        replaceStopsForActiveLeg(
+          snapshotRef.current,
+          saved,
+          planned.bonusOrdinals,
+        ),
+        layover,
       );
       publish(committed);
       await refreshHops(committed, rev, "all");
+      setSaveError(null);
+    } catch {
+      setSaveError("Not saved");
+    }
+  }
+
+  async function onSaveSettings(patch: Partial<RideSettings>) {
+    const current = snapshotRef.current;
+    const settings = normalizeRideSettings({
+      ...rideSettingsOf(current),
+      ...patch,
+    });
+    const next = setRideSettings(current, settings);
+    publish(next);
+    rememberRide(next);
+    if (patch.gasMilesToEmpty != null) {
+      setMilesToEmpty(settings.gasMilesToEmpty);
+    }
+    if (patch.gpsRefreshMinutes != null) {
+      setGpsInterval(settings.gpsRefreshMinutes);
+      writeGpsRefreshInterval(settings.gpsRefreshMinutes);
+    }
+    try {
+      const saved = await persistSettings(settings);
+      const committed = setRideSettings(snapshotRef.current, saved);
+      publish(committed);
+      rememberRide(committed);
       setSaveError(null);
     } catch {
       setSaveError("Not saved");
@@ -1151,22 +1205,11 @@ export function Ride({
           <h2 className="text-xl font-semibold">Admin</h2>
         </summary>
         <div className="mt-4 flex flex-col items-start gap-4">
-          <label className="flex flex-col gap-1 text-base">
-            Auto-refresh GPS
-            <NumberField
-              label="Auto-refresh GPS"
-              value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
-              min={0}
-              max={MAX_GPS_REFRESH_MINUTES}
-              displayValue={gpsIntervalLabel(
-                gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES,
-              )}
-              onConfirm={(value) => {
-                setGpsInterval(value);
-                writeGpsRefreshInterval(value);
-              }}
-            />
-          </label>
+          <RideSettingsFields
+            settings={rideSettingsOf(snapshot)}
+            gpsInterval={gpsInterval}
+            onSave={onSaveSettings}
+          />
 
           <LegPicker
             snapshot={snapshot}
@@ -1205,6 +1248,94 @@ export function Ride({
         />
       ) : null}
     </main>
+  );
+}
+
+function RideSettingsFields({
+  settings,
+  gpsInterval,
+  onSave,
+}: {
+  settings: RideSettings;
+  gpsInterval: number | null;
+  onSave: (patch: Partial<RideSettings>) => void;
+}) {
+  const gpsMinutes = gpsInterval ?? settings.gpsRefreshMinutes;
+  return (
+    <>
+      <label className="flex flex-col gap-1 text-base">
+        Gas miles to empty
+        <NumberField
+          label="Gas miles to empty"
+          value={settings.gasMilesToEmpty}
+          min={1}
+          onConfirm={(value) => onSave({ gasMilesToEmpty: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Gas dwell (minutes)
+        <NumberField
+          label="Gas dwell (minutes)"
+          value={settings.gasDwellMinutes}
+          min={0}
+          onConfirm={(value) => onSave({ gasDwellMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Meal time
+        <ClockField
+          label="Meal time"
+          value={settings.mealScheduledMinutes}
+          onConfirm={(value) => onSave({ mealScheduledMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Meal dwell (minutes)
+        <NumberField
+          label="Meal dwell (minutes)"
+          value={settings.mealDwellMinutes}
+          min={0}
+          onConfirm={(value) => onSave({ mealDwellMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Rest time
+        <ClockField
+          label="Rest time"
+          value={settings.restScheduledMinutes}
+          onConfirm={(value) => onSave({ restScheduledMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Rest dwell (minutes)
+        <NumberField
+          label="Rest dwell (minutes)"
+          value={settings.restDwellMinutes}
+          min={0}
+          onConfirm={(value) => onSave({ restDwellMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Bonus layover (minutes)
+        <NumberField
+          label="Bonus layover (minutes)"
+          value={settings.bonusLayoverMinutes}
+          min={0}
+          onConfirm={(value) => onSave({ bonusLayoverMinutes: value })}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-base">
+        Auto-refresh GPS
+        <NumberField
+          label="Auto-refresh GPS"
+          value={gpsMinutes}
+          min={0}
+          max={MAX_GPS_REFRESH_MINUTES}
+          displayValue={gpsIntervalLabel(gpsMinutes)}
+          onConfirm={(value) => onSave({ gpsRefreshMinutes: value })}
+        />
+      </label>
+    </>
   );
 }
 
@@ -1526,7 +1657,7 @@ function IncludedOpsStop({
             Time
             <ClockField
               label="Time"
-              value={scheduledMinutesFor(stop)}
+              value={scheduledMinutesFor(stop, snapshot)}
               onConfirm={(minutes) => onScheduled(stop, minutes)}
             />
           </label>

@@ -1,15 +1,17 @@
-export const GPS_REFRESH_STORAGE_KEY = "rally.gpsRefreshMinutes";
-export const DEFAULT_GPS_REFRESH_MINUTES = 5;
-/** 0 turns automatic refresh off. One day is the longest accepted interval. */
-export const MAX_GPS_REFRESH_MINUTES = 24 * 60;
+import {
+  DEFAULT_GPS_REFRESH_MINUTES,
+  MAX_GPS_REFRESH_MINUTES,
+  isGpsRefreshInterval,
+} from "./ride-settings";
 
-export function isGpsRefreshInterval(value: number): boolean {
-  return (
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= MAX_GPS_REFRESH_MINUTES
-  );
-}
+export {
+  DEFAULT_GPS_REFRESH_MINUTES,
+  MAX_GPS_REFRESH_MINUTES,
+  isGpsRefreshInterval,
+};
+
+/** Device cache of the last known interval, used when a saved ride has no settings. */
+export const GPS_REFRESH_STORAGE_KEY = "rally.gpsRefreshMinutes";
 
 /**
  * Clock and cushion update on the same interval as Auto-refresh GPS.
