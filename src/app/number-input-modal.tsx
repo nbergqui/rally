@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from "react";
 import {
   clockDraftFromMinutes,
   formatClockMinutes,
@@ -55,10 +62,14 @@ export function NumberField({
           min={min}
           max={max}
           onDone={(next) => {
+            swallowNextClick();
             onConfirm(next);
             setOpen(false);
           }}
-          onCancel={() => setOpen(false)}
+          onCancel={() => {
+            swallowNextClick();
+            setOpen(false);
+          }}
         />
       ) : null}
     </>
@@ -83,10 +94,14 @@ export function ClockField({ label, value, onConfirm }: ClockFieldProps) {
           mode="clock"
           value={value}
           onDone={(next) => {
+            swallowNextClick();
             onConfirm(next);
             setOpen(false);
           }}
-          onCancel={() => setOpen(false)}
+          onCancel={() => {
+            swallowNextClick();
+            setOpen(false);
+          }}
         />
       ) : null}
     </>
@@ -103,12 +118,69 @@ type NumberInputModalProps = {
 );
 
 /**
- * iPhone Chrome blurs the focused keypad field on pointer down. That dismisses
- * the keyboard, the visual viewport jumps, and the following click never lands
- * on Done or Cancel. Keep the field focused until the tap completes.
+ * iPhone Safari / Chrome often skip the click after a tap, especially when a
+ * keypad field is focused or pointerdown was cancelled. Close and save from
+ * the first pointerup, and keep click for mouse and keyboard.
  */
-function keepKeypadFocus(event: { preventDefault: () => void }) {
-  event.preventDefault();
+function swallowNextClick() {
+  const stopClick = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cleanup();
+  };
+  const stopAfterNewPress = () => {
+    cleanup();
+  };
+  const cleanup = () => {
+    document.removeEventListener("click", stopClick, true);
+    document.removeEventListener("pointerdown", stopAfterNewPress, true);
+    window.clearTimeout(timer);
+  };
+  document.addEventListener("click", stopClick, true);
+  document.addEventListener("pointerdown", stopAfterNewPress, true);
+  const timer = window.setTimeout(cleanup, 500);
+}
+
+function ModalPressButton({
+  onPress,
+  children,
+  ...props
+}: {
+  onPress: () => void;
+  children: ReactNode;
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "onPointerUp">) {
+  const onPressRef = useRef(onPress);
+  onPressRef.current = onPress;
+  const skipClickRef = useRef(false);
+
+  return (
+    <button
+      {...props}
+      type="button"
+      onPointerDown={(event) => {
+        if (event.pointerType === "mouse" || event.button !== 0) return;
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Capture is optional; pointerup still closes when it stays on the button.
+        }
+      }}
+      onPointerUp={(event) => {
+        if (event.pointerType === "mouse" || event.button !== 0) return;
+        skipClickRef.current = true;
+        onPressRef.current();
+      }}
+      onClick={() => {
+        if (skipClickRef.current) {
+          skipClickRef.current = false;
+          return;
+        }
+        onPressRef.current();
+      }}
+    >
+      {children}
+    </button>
+  );
 }
 
 export function NumberInputModal(props: NumberInputModalProps) {
@@ -244,19 +316,17 @@ export function NumberInputModal(props: NumberInputModalProps) {
         {props.mode === "clock" ? (
           <div className="mt-3 flex gap-3">
             {(["AM", "PM"] as const).map((period) => (
-              <button
+              <ModalPressButton
                 key={period}
-                type="button"
                 className={`min-h-11 flex-1 border px-4 text-lg ${
                   clockPeriod === period
                     ? "border-neutral-800 bg-neutral-800 text-white"
                     : "border-neutral-400"
                 }`}
-                onPointerDown={keepKeypadFocus}
-                onClick={() => setClockPeriod(period)}
+                onPress={() => setClockPeriod(period)}
               >
                 {period}
-              </button>
+              </ModalPressButton>
             ))}
           </div>
         ) : null}
@@ -265,32 +335,26 @@ export function NumberInputModal(props: NumberInputModalProps) {
             {error}
           </p>
         ) : null}
-        <button
-          type="button"
+        <ModalPressButton
           className="mt-4 min-h-14 w-full rounded border border-neutral-800 bg-white px-4 text-xl"
-          onPointerDown={keepKeypadFocus}
-          onClick={clearDraft}
+          onPress={clearDraft}
         >
           Clear
-        </button>
+        </ModalPressButton>
       </div>
       <div className="flex gap-3 border-t border-neutral-200 px-4 py-3">
-        <button
-          type="button"
+        <ModalPressButton
           className="min-h-11 flex-1 rounded border border-neutral-400 px-4 text-lg"
-          onPointerDown={keepKeypadFocus}
-          onClick={onCancel}
+          onPress={onCancel}
         >
           Cancel
-        </button>
-        <button
-          type="button"
+        </ModalPressButton>
+        <ModalPressButton
           className="min-h-11 flex-1 rounded bg-neutral-800 px-4 text-lg text-white"
-          onPointerDown={keepKeypadFocus}
-          onClick={confirm}
+          onPress={confirm}
         >
           Done
-        </button>
+        </ModalPressButton>
       </div>
     </dialog>
   );
