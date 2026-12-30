@@ -150,8 +150,46 @@ describe("Ride checklist", () => {
   });
 });
 
+function rideListSections(html: string) {
+  return [
+    ...html.matchAll(
+      /<details\b([^>]*)>\s*<summary\b[^>]*><h2\b[^>]*>([\s\S]*?)<\/h2>/g,
+    ),
+  ].map((match) => ({
+    attrs: match[1],
+    title: match[2].replace(/<[^>]*>/g, "").trim(),
+    index: match.index ?? 0,
+  }));
+}
+
+function sectionBody(html: string, title: string): string {
+  const sections = rideListSections(html);
+  const start = sections.find((section) => section.title.startsWith(title));
+  expect(start).toBeDefined();
+  const next = sections.find((section) => section.index > start!.index);
+  return html.slice(start!.index, next?.index ?? html.length);
+}
+
 describe("collapsible ride lists", () => {
-  it.each(["Visited", "Available"])("renders %s collapsed by default", (name) => {
+  it.each(["Visited", "Available", "Stops", "Admin"])(
+    "renders %s collapsed by default",
+    (name) => {
+      const html = render({
+        bonuses: [
+          bonus("A", 10),
+          bonus("B", 20, { Visited: true }),
+          bonus("C", 30, { Include: false }),
+        ],
+      });
+      const section = rideListSections(html).find((item) =>
+        item.title.startsWith(name),
+      );
+      expect(section).toBeDefined();
+      expect(section!.attrs).not.toMatch(/\bopen(?:=|\s|$)/);
+    },
+  );
+
+  it("groups stop controls under Stops and ride settings under Admin", () => {
     const html = render({
       bonuses: [
         bonus("A", 10),
@@ -159,14 +197,29 @@ describe("collapsible ride lists", () => {
         bonus("C", 30, { Include: false }),
       ],
     });
-    const sections = [
-      ...html.matchAll(/<details\b([^>]*)>\s*<summary\b[^>]*><h2\b[^>]*>([\s\S]*?)<\/h2>/g),
-    ];
-    const section = sections.find((match) =>
-      match[2].replace(/<[^>]*>/g, "").startsWith(name),
-    );
-    expect(section).toBeDefined();
-    expect(section![1]).not.toMatch(/\bopen(?:=|\s|$)/);
+    const titles = rideListSections(html).map((section) => section.title);
+    expect(titles).toEqual([
+      "Visited: 1",
+      "Available: 1",
+      "Stops",
+      "Admin",
+    ]);
+
+    const stops = sectionBody(html, "Stops");
+    expect(stops).toContain("Miles to empty");
+    expect(stops).toContain(">Recalculate all</button>");
+    expect(stops).toContain(">Hide stops</button>");
+    expect(stops).not.toContain("Auto-refresh GPS");
+    expect(stops).not.toContain("Change leg");
+    expect(stops).not.toContain("Clear directions cache");
+
+    const admin = sectionBody(html, "Admin");
+    expect(admin).toContain("Auto-refresh GPS");
+    expect(admin).toContain("Change leg");
+    expect(admin).toContain(">Clear directions cache</button>");
+    expect(admin).not.toContain("Miles to empty");
+    expect(admin).not.toContain(">Recalculate all</button>");
+    expect(admin).not.toContain(">Hide stops</button>");
   });
 });
 
@@ -202,6 +255,8 @@ describe("directions cache clear", () => {
     const button = html.indexOf(">Clear directions cache</button>");
     expect(button).toBeGreaterThan(html.indexOf("Change leg"));
     expect(html.indexOf("Change leg")).toBeGreaterThan(html.indexOf("Auto-refresh GPS"));
+    expect(html.indexOf("Auto-refresh GPS")).toBeGreaterThan(html.indexOf(">Admin</h2>"));
+    expect(html.indexOf(">Admin</h2>")).toBeGreaterThan(html.indexOf(">Stops</h2>"));
     expect(html).not.toContain("Yes, clear cache");
   });
 });
