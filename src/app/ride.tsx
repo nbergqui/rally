@@ -964,66 +964,78 @@ export function Ride({
         )}
       </details>
 
-      <section className="mt-8 flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-base">
-          Miles to empty
-          <input
-            type="number"
-            min={1}
-            className="w-28 border border-neutral-400 px-2 py-2 text-lg"
-            value={milesToEmpty}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (!Number.isFinite(value)) return;
-              setMilesToEmpty(Math.max(1, Math.round(value)));
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          className="min-h-11 rounded bg-neutral-800 px-4 text-white"
-          onClick={() => void onRecalculateStops()}
-        >
-          Recalculate all
-        </button>
-      </section>
-
-      <section className="mt-10 flex flex-col items-start gap-4">
-        <button
-          type="button"
-          className="min-h-11 border border-neutral-400 px-4 text-lg"
-          onClick={onToggleOpsStops}
-        >
-          {showOpsStops ? "Hide stops" : "Show stops"}
-        </button>
-        <label className="flex flex-col gap-1 text-base">
-          Auto-refresh GPS
-          <select
-            className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
-            value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              setGpsInterval(value);
-              writeGpsRefreshInterval(value);
-            }}
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">Stops</h2>
+        </summary>
+        <div className="mt-4 flex flex-col items-start gap-4">
+          <section className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-base">
+              Miles to empty
+              <input
+                type="number"
+                min={1}
+                className="w-28 border border-neutral-400 px-2 py-2 text-lg"
+                value={milesToEmpty}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (!Number.isFinite(value)) return;
+                  setMilesToEmpty(Math.max(1, Math.round(value)));
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-neutral-800 px-4 text-white"
+              onClick={() => void onRecalculateStops()}
+            >
+              Recalculate all
+            </button>
+          </section>
+          <button
+            type="button"
+            className="min-h-11 border border-neutral-400 px-4 text-lg"
+            onClick={onToggleOpsStops}
           >
-            {GPS_REFRESH_OPTIONS.map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {minutes === 0
-                  ? "Off"
-                  : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </section>
+            {showOpsStops ? "Hide stops" : "Show stops"}
+          </button>
+        </div>
+      </details>
 
-      <LegPicker
-        snapshot={snapshot}
-        onSwitchLeg={onSwitchLeg}
-      />
+      <details className="ride-list mt-8">
+        <summary>
+          <h2 className="text-xl font-semibold">Admin</h2>
+        </summary>
+        <div className="mt-4 flex flex-col items-start gap-4">
+          <label className="flex flex-col gap-1 text-base">
+            Auto-refresh GPS
+            <select
+              className="min-h-11 w-48 border border-neutral-400 bg-white px-2 py-2 text-lg"
+              value={gpsInterval ?? DEFAULT_GPS_REFRESH_MINUTES}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                setGpsInterval(value);
+                writeGpsRefreshInterval(value);
+              }}
+            >
+              {GPS_REFRESH_OPTIONS.map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {minutes === 0
+                    ? "Off"
+                    : `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
+                </option>
+              ))}
+            </select>
+          </label>
 
-      <CacheClearControl onClear={onClearDirectionsCache} />
+          <LegPicker
+            snapshot={snapshot}
+            onSwitchLeg={onSwitchLeg}
+          />
+
+          <CacheClearControl onClear={onClearDirectionsCache} />
+        </div>
+      </details>
 
       {checklistItem ? (
         <VisitChecklistModal
