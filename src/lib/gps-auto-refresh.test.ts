@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GPS_REFRESH_STORAGE_KEY,
   readGpsRefreshInterval,
+  rideClockIntervalMs,
   startGpsAutoRefresh,
   writeGpsRefreshInterval,
 } from "./gps-auto-refresh";
@@ -37,6 +38,16 @@ describe("GPS refresh interval", () => {
     expect(readGpsRefreshInterval()).toBe(10);
     writeGpsRefreshInterval(0);
     expect(readGpsRefreshInterval()).toBe(0);
+  });
+
+  it("ticks the clock every second when GPS refresh is off", () => {
+    expect(rideClockIntervalMs(0)).toBe(1000);
+  });
+
+  it("ticks the clock on the same interval as GPS refresh", () => {
+    expect(rideClockIntervalMs(1)).toBe(60_000);
+    expect(rideClockIntervalMs(5)).toBe(5 * 60_000);
+    expect(rideClockIntervalMs(60)).toBe(60 * 60_000);
   });
 
   it("uses the default for invalid stored values", () => {

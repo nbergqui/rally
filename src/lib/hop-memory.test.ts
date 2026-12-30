@@ -138,6 +138,18 @@ describe("HopMemory load", () => {
   });
 });
 
+describe("HopMemory seed", () => {
+  it("restores saved hops without fetching", async () => {
+    const memory = new HopMemory();
+    memory.seed([ab, bc], [hopFor(ab), hopFor(bc)]);
+    expect(memory.has(ab)).toBe(true);
+    expect(memory.hopsFor([ab, bc])).toEqual([hopFor(ab), hopFor(bc)]);
+    const fetchHops = vi.fn(echoHops);
+    await memory.load([ab, bc], fetchHops);
+    expect(fetchHops).not.toHaveBeenCalled();
+  });
+});
+
 describe("HopMemory clear", () => {
   it("forgets known hops so the next load fetches them again", async () => {
     const memory = new HopMemory();

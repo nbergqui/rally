@@ -249,6 +249,38 @@ describe("missing travel time warning", () => {
   });
 });
 
+describe("offline saved ride", () => {
+  it("shows saved hops on the glance without waiting for a fetch", () => {
+    const html = render({
+      hops: [
+        {
+          fromBonusCode: "A",
+          toBonusCode: "B",
+          distanceMiles: 10,
+          travelTimeMinutes: 15,
+        },
+      ],
+      remainingHops: [
+        {
+          fromBonusCode: "CURRENT_LOCATION",
+          toBonusCode: "A",
+          distanceMiles: 4,
+          travelTimeMinutes: 8,
+        },
+        {
+          fromBonusCode: "A",
+          toBonusCode: "B",
+          distanceMiles: 10,
+          travelTimeMinutes: 15,
+        },
+      ],
+      position: { latitude: 41.05, longitude: -91.05 },
+    });
+    expect(html).not.toContain("R | …");
+    expect(html).toContain("R |");
+  });
+});
+
 describe("directions cache clear", () => {
   it("renders the clear button after the other bottom controls, unconfirmed", () => {
     const html = render();

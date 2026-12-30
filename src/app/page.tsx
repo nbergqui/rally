@@ -1,6 +1,6 @@
 import { loadLastKnownPosition } from "../lib/actions";
 import { loadSnapshot } from "../lib/load";
-import { Ride } from "./ride";
+import { RideLoader } from "./ride-loader";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,14 +24,10 @@ export default async function Page({
       loadLastKnownPosition(),
     ]);
     return (
-      <Ride initial={snapshot} lastKnownPosition={lastKnownPosition} />
+      <RideLoader initial={snapshot} lastKnownPosition={lastKnownPosition} />
     );
   } catch (error) {
     console.error("Failed to load the leg", error);
-    return (
-      <main className="mx-auto max-w-3xl p-4 text-xl">
-        Could not load the leg.
-      </main>
-    );
+    return <RideLoader initial={null} lastKnownPosition={null} />;
   }
 }

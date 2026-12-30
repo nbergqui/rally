@@ -35,6 +35,11 @@ export class HopMemory {
     return this.figures.has(directionsCacheId(request));
   }
 
+  /** Restore hops saved on the device, matched by from/to codes. */
+  seed(requests: HopRequest[], hops: Hop[]): void {
+    this.remember(requests, hops);
+  }
+
   /** Known hops for `requests`, in order, labeled with each request's codes. */
   hopsFor(requests: HopRequest[]): Hop[] {
     const hops: Hop[] = [];
