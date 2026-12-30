@@ -8,6 +8,15 @@ export function isGpsRefreshInterval(value: number): boolean {
   return (GPS_REFRESH_OPTIONS as readonly number[]).includes(value);
 }
 
+/**
+ * Clock and cushion update on the same interval as Auto-refresh GPS.
+ * Off (0) keeps the previous every-second tick so the glance still moves
+ * when the rider has turned automatic GPS refresh off.
+ */
+export function rideClockIntervalMs(gpsRefreshMinutes: number): number {
+  return gpsRefreshMinutes <= 0 ? 1000 : gpsRefreshMinutes * 60_000;
+}
+
 export function readGpsRefreshInterval(): number {
   if (typeof window === "undefined") return DEFAULT_GPS_REFRESH_MINUTES;
   try {

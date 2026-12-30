@@ -32,6 +32,7 @@ import {
   GPS_REFRESH_OPTIONS,
   GPS_REFRESH_STORAGE_KEY,
   readGpsRefreshInterval,
+  rideClockIntervalMs,
   startGpsAutoRefresh,
   writeGpsRefreshInterval,
 } from "../lib/gps-auto-refresh";
@@ -66,6 +67,11 @@ import {
   readLocalOpsStopsVisible,
   writeLocalOpsStopsVisible,
 } from "../lib/ops-stops-visibility";
+import {
+  readRideSnapshot,
+  savedSnapshotMatches,
+  writeRideSnapshot,
+} from "../lib/ride-snapshot";
 import {
   availableOnLeg,
   canMoveDown,
@@ -176,14 +182,18 @@ function firstUpcomingKey(snapshot: Snapshot): string | null {
 export function Ride({
   initial,
   lastKnownPosition = null,
+  openedFromSaved = false,
 }: {
   initial: Snapshot;
   lastKnownPosition?: Position | null;
+  openedFromSaved?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState(initial);
   const [now, setNow] = useState(() => new Date());
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [figuresReady, setFiguresReady] = useState(false);
+  const [figuresReady, setFiguresReady] = useState(
+    () => initial.hops.length > 0 || initial.remainingHops.length > 0,
+  );
   const [liveGps, setLiveGps] = useState(false);
   const [gpsMissingReason, setGpsMissingReason] =
     useState<GpsMissingReason>("unknown");
@@ -221,6 +231,7 @@ export function Ride({
   const initialLoad = useRef<Promise<void> | null>(null);
   const needsDriveTimeRecovery = useRef(false);
   const [gpsInterval, setGpsInterval] = useState<number | null>(null);
+  const [offlineNotice, setOfflineNotice] = useState(openedFromSaved);
   const pendingPositions = useSyncExternalStore(
     subscribePositionQueue,
     pendingPositionCount,
@@ -236,10 +247,76 @@ export function Ride({
     setSnapshot(next);
   }
 
+  function rememberRide(next: Snapshot = snapshotRef.current) {
+    writeRideSnapshot(next);
+  }
+
+  function applySavedHops(current: Snapshot, seedMemory: boolean): Snapshot {
+    const saved = readRideSnapshot();
+    if (!saved || !savedSnapshotMatches(saved, current)) return current;
+    const positioned =
+      !current.position && saved.position
+        ? setPosition(current, saved.position)
+        : current;
+    if (seedMemory) {
+      const planned = plannedHopRequests(positioned);
+      const remaining = remainingHopRequests(positioned);
+      hopMemory.seed(planned, saved.hops);
+      hopMemory.seed(remaining, saved.remainingHops);
+      hopMemory.seed(
+        remainingBonusHopRequests(positioned),
+        saved.remainingHops,
+      );
+      return setRemainingHops(
+        setPlannedHops(positioned, hopMemory.hopsFor(planned)),
+        hopMemory.hopsFor(remaining),
+      );
+    }
+    return setRemainingHops(
+      setPlannedHops(
+        positioned,
+        saved.hops.length > 0 ? saved.hops : positioned.hops,
+      ),
+      saved.remainingHops.length > 0
+        ? saved.remainingHops
+        : positioned.remainingHops,
+    );
+  }
+
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
+    const ms =
+      gpsInterval == null ? 1000 : rideClockIntervalMs(gpsInterval);
+    const id = setInterval(() => setNow(new Date()), ms);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setNow(new Date());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [gpsInterval]);
+
+  useEffect(() => {
+    const syncOffline = () => setOfflineNotice(!isBrowserOnline() || openedFromSaved);
+    syncOffline();
+    window.addEventListener("online", syncOffline);
+    window.addEventListener("offline", syncOffline);
+    return () => {
+      window.removeEventListener("online", syncOffline);
+      window.removeEventListener("offline", syncOffline);
+    };
+  }, [openedFromSaved]);
+
+  const openedOffline = useRef(false);
+  useEffect(() => {
+    if (navigator.onLine === false) openedOffline.current = true;
+    const onOnline = () => {
+      if (openedFromSaved || openedOffline.current) window.location.reload();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [openedFromSaved]);
 
   // Restore remembered leg before the hops effect so the first hop fetch
   // uses the resolved leg. Explicit ?leg= wins; empty/invalid storage keeps
@@ -314,6 +391,20 @@ export function Ride({
     let cancelled = false;
     initialLoading.current = true;
     const revAtStart = revision.current;
+    const restoredAtStart = applySavedHops(snapshotRef.current, false);
+    if (
+      restoredAtStart.hops.length > 0 ||
+      restoredAtStart.remainingHops.length > 0 ||
+      restoredAtStart.position
+    ) {
+      publish(restoredAtStart);
+      if (
+        restoredAtStart.hops.length > 0 ||
+        restoredAtStart.remainingHops.length > 0
+      ) {
+        setFiguresReady(true);
+      }
+    }
     const start = snapshotRef.current;
     const bonusHops = hopMemory.load(
       [...plannedHopRequests(start), ...remainingBonusHopRequests(start)],
@@ -324,6 +415,7 @@ export function Ride({
 
     initialLoad.current = (async () => {
       try {
+
         const fix = await samplePosition();
         if (cancelled) return;
 
@@ -366,10 +458,20 @@ export function Ride({
         }
         publish(updated);
         setFiguresReady(true);
+        rememberRide(updated);
+        setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
       } catch {
         if (!cancelled) {
-          needsDriveTimeRecovery.current = true;
-          setSaveError(DRIVE_TIMES_ERROR);
+          const restored = applySavedHops(snapshotRef.current, true);
+          if (restored.hops.length > 0 || restored.remainingHops.length > 0) {
+            publish(restored);
+            setFiguresReady(true);
+            needsDriveTimeRecovery.current = true;
+            setSaveError(null);
+          } else {
+            needsDriveTimeRecovery.current = true;
+            setSaveError(DRIVE_TIMES_ERROR);
+          }
         }
       } finally {
         if (!cancelled) initialLoading.current = false;
@@ -435,6 +537,7 @@ export function Ride({
         withRecoveredPlanned(setRemainingHops(snapshotRef.current, remaining)),
       );
       setFiguresReady(true);
+      rememberRide();
       setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
     })()
       .catch(() => {
@@ -564,6 +667,7 @@ export function Ride({
     settledRevision.current = rev;
     publish(updated);
     setFiguresReady(true);
+    rememberRide(updated);
   }
 
   async function onInclude(bonus: Bonus, include: boolean) {
@@ -801,6 +905,7 @@ export function Ride({
       ),
     );
     setFiguresReady(true);
+    rememberRide();
     if (result.kind === "reload-failed") {
       needsDriveTimeRecovery.current = true;
       setSaveError(DRIVE_TIMES_ERROR);
@@ -888,6 +993,11 @@ export function Ride({
     <main className="mx-auto max-w-3xl px-3 py-4">
       {saveError ? (
         <p className="mb-3 text-lg text-red-600">{saveError}</p>
+      ) : null}
+      {offlineNotice ? (
+        <p className="mb-3 text-lg text-neutral-700" role="status">
+          Offline. Showing the last saved ride.
+        </p>
       ) : null}
       <Glance view={view} ready={figuresReady} />
       <MissingHopWarning hops={missingRideHops} />
