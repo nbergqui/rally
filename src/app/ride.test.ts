@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Bonus, OpsStop, Snapshot, StopType } from "../lib/snapshot";
 import { MissingHopWarning, Ride } from "./ride";
 
@@ -352,6 +352,87 @@ describe("configurable ride defaults", () => {
     expect(html).toContain(">1:00 PM</button>");
     expect(html).toContain(">9:00 PM</button>");
     expect(html).toContain("Every 10 minutes");
+  });
+});
+
+describe("available hours warning", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderHours(nowIso: string, hours: Partial<Bonus>[]): string {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(nowIso));
+    return render({
+      bonuses: [
+        bonus("OPEN", 10, {
+          AvailableHours: "24 Hours",
+          Description: "Always open",
+          Latitude: 40.7128,
+          Longitude: -74.006,
+          ...hours[0],
+        }),
+        bonus("SHUT", 20, {
+          AvailableHours: "0900-1700",
+          Description: "Daytime museum",
+          Latitude: 40.7128,
+          Longitude: -74.006,
+          ...hours[1],
+        }),
+        bonus("TEXT", 30, {
+          AvailableHours: "Daylight",
+          Description: "Daylight only",
+          Latitude: 40.7128,
+          Longitude: -74.006,
+          ...hours[2],
+        }),
+      ],
+      hops: [
+        {
+          fromBonusCode: "OPEN",
+          toBonusCode: "SHUT",
+          distanceMiles: 10,
+          travelTimeMinutes: 15,
+        },
+        {
+          fromBonusCode: "SHUT",
+          toBonusCode: "TEXT",
+          distanceMiles: 10,
+          travelTimeMinutes: 15,
+        },
+      ],
+    });
+  }
+
+  it("flags a parsed closed stop and leaves open and unparsed hours alone", () => {
+    // 6:30 PM ET: 0900-1700 is closed; 24 Hours and Daylight are not flagged.
+    const html = renderHours("2026-12-30T23:30:00.000Z", [{}, {}, {}]);
+    const openCard = html.split("SHUT |")[0];
+    const shutCard = html.split("SHUT |")[1].split("TEXT |")[0];
+    const textCard = html.split("TEXT |")[1];
+    expect(openCard).not.toContain("Looks closed");
+    expect(shutCard).toContain("Looks closed");
+    expect(textCard).not.toContain("Looks closed");
+    expect(openCard).toContain(">Visit</button>");
+    expect(shutCard).toContain(">Remove</button>");
+    expect(html).toContain("Maps");
+  });
+
+  it("does not flag a daytime stop during open hours", () => {
+    const html = renderHours("2026-12-30T18:00:00.000Z", [{}, {}, {}]);
+    expect(html).not.toContain("Looks closed");
+  });
+
+  it("flags a closed available stop without hiding Add", () => {
+    const html = renderHours("2026-12-30T23:30:00.000Z", [
+      {},
+      { Include: false },
+      {},
+    ]);
+    const available = html.split("Available:")[1] ?? "";
+    expect(available).toContain("SHUT |");
+    expect(available).toContain("Looks closed");
+    expect(available).toContain(">Add</button>");
   });
 });
 

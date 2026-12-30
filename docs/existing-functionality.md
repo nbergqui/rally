@@ -78,7 +78,7 @@ A bonus belongs to one leg. On that leg it is either in the plan (`Include`) or 
 
 **Visited.** Stops are never marked visited out of order. A **Visit** button appears only on the next unvisited Included item (first unvisited in included order, including gas/meal/rest). A **Return** button appears only on the last visited item (to un-visit). Earlier visited rows keep a green header with no control; later unvisited rows have neither button. Visited stops stay in the included list and still count toward the total line. They drop out of remaining points, and the remaining route skips them: the next driving leg runs from GPS to the first stop that is still included and not visited, then between the other unvisited included stops. Marking visited does not redraw the full planned chain, only the remaining chain. Excluding a visited stop hides it in the available list; the visited flag stays set, and including it again brings it back already visited.
 
-**Points, hours, description.** Points are a number on the bonus, summed as above. There is no combo scoring, penalty, or bonus-category logic. `AvailableHours` and `Description` are shown on included stops only (`{description} | Hours: {hours}`). The app does not check whether a stop is open.
+**Points, hours, description.** Points are a number on the bonus, summed as above. There is no combo scoring, penalty, or bonus-category logic. `AvailableHours` and `Description` are shown on bonus cards (`{description} | Hours: {hours}`). When the hours string parses as a clock window, the card shows **Looks closed** if the stop’s ETA (or the current clock when there is no ETA) falls outside that window in the stop’s time zone. Unparsed hours, including daylight-only text, show no warning. The warning does not block Visit, Add, or routing.
 
 **Navigation.** Each included and available stop has two links, both from its stored coordinates: Google Maps search, and Waze with navigation started. Visited stops with no coordinates show no route math. The links are omitted from the route calculation when coordinates are missing or not numbers; those hops are skipped.
 
@@ -119,7 +119,7 @@ SQL Server, database and credentials from the environment. Three tables. `CREATE
 | BonusName | Display name. |
 | Points | Integer points. |
 | Latitude, Longitude | Decimal degrees. Used for maps links and routing. |
-| AvailableHours | Free text. Display only. |
+| AvailableHours | Free text. Shown on the card; parsed clock windows can raise a Looks closed warning. |
 | Description | Free text. Display only. |
 | Leg | Leg number this bonus belongs to. |
 | Ordinal | Order within the leg. |
