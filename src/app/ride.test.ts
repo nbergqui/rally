@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Bonus, OpsStop, Snapshot, StopType } from "../lib/snapshot";
-import { Ride } from "./ride";
+import { MissingHopWarning, Ride } from "./ride";
 
 vi.mock("../lib/actions", () => ({}));
 
@@ -152,5 +152,31 @@ describe("collapsible ride lists", () => {
     );
     expect(section).toBeDefined();
     expect(section![1]).not.toMatch(/\bopen(?:=|\s|$)/);
+  });
+});
+
+describe("missing travel time warning", () => {
+  const hop = (fromBonusCode: string, toBonusCode: string) => ({
+    fromBonusCode,
+    toBonusCode,
+    startLatitude: 41,
+    startLongitude: -91,
+    endLatitude: 42,
+    endLongitude: -92,
+  });
+
+  it("is absent while the initial hops are loading", () => {
+    expect(render()).not.toContain("Missing travel time");
+    expect(renderToStaticMarkup(createElement(MissingHopWarning, { hops: [] }))).toBe("");
+  });
+
+  it("names the missing hops", () => {
+    const html = renderToStaticMarkup(
+      createElement(MissingHopWarning, {
+        hops: [hop("CURRENT_LOCATION", "A"), hop("A", "B"), hop("B", "C"), hop("C", "D")],
+      }),
+    );
+    expect(html).toContain("Missing travel time:");
+    expect(html).toContain("GPS → A, A → B, B → C and 1 more.");
   });
 });

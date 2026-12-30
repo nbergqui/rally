@@ -35,6 +35,14 @@ import {
 } from "../lib/gps-auto-refresh";
 import { HopMemory } from "../lib/hop-memory";
 import {
+  gpsRefreshMissingHops,
+  missingHopLabel,
+  missingHopRequests,
+  NO_MISSING_HOPS,
+  visibleMissingHops,
+  type SettledMissingHops,
+} from "../lib/hop-warning";
+import {
   enqueuePosition,
   flushPositionQueue,
   notifyPositionQueue,
@@ -79,6 +87,7 @@ import {
   setVisited,
   wazeUrl,
   type Bonus,
+  type HopRequest,
   type OpsStop,
   type Position,
   type Snapshot,
@@ -198,6 +207,12 @@ export function Ride({
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const [hopMemory] = useState(() => new HopMemory());
+  const [missingHops, setMissingHops] =
+    useState<SettledMissingHops>(NO_MISSING_HOPS);
+  /** Revision whose planned/edit hops have finished loading. */
+  const settledRevision = useRef(0);
+  /** Planned chain last published to `snapshot.hops`. */
+  const settledPlanned = useRef<HopRequest[] | null>(null);
   const gpsRefreshInFlight = useRef<Promise<void> | null>(null);
   const initialLoading = useRef(true);
   const initialLoad = useRef<Promise<void> | null>(null);
@@ -263,6 +278,33 @@ export function Ride({
     return hopMemory.hopsFor(requests);
   }
 
+  function settlePlanned(requests: HopRequest[]) {
+    settledPlanned.current = requests;
+    const planned = missingHopRequests(requests, hopMemory);
+    setMissingHops((current) => ({ ...current, planned }));
+  }
+
+  function settleRemaining(requests: HopRequest[]) {
+    const remaining = missingHopRequests(requests, hopMemory);
+    setMissingHops((current) => ({ ...current, remaining }));
+  }
+
+  /** Fill planned hops that a remaining-only load recovered, from memory only. */
+  function withRecoveredPlanned(current: Snapshot): Snapshot {
+    const settled = settledPlanned.current;
+    if (!settled) return current;
+    const requests = plannedHopRequests(current);
+    const unchanged =
+      requests.length === settled.length &&
+      requests.every(
+        (request, index) =>
+          request.fromBonusCode === settled[index].fromBonusCode &&
+          request.toBonusCode === settled[index].toBonusCode,
+      );
+    if (!unchanged) return current;
+    return setPlannedHops(current, hopMemory.hopsFor(requests));
+  }
+
   // Page load (and a browser reload) is the GPS refresh path plus a one-time
   // load of the bonus -> bonus hops, which starts while GPS is still sampling.
   useEffect(() => {
@@ -300,11 +342,24 @@ export function Ride({
         const remaining = await loadGpsRemaining(current);
         if (cancelled || revision.current !== rev) return;
         let updated = setRemainingHops(snapshotRef.current, remaining);
+        const remainingRequests = remainingHopRequests(current);
         if (rev === revAtStart) {
-          updated = setPlannedHops(
-            updated,
-            hopMemory.hopsFor(plannedHopRequests(current)),
-          );
+          const plannedRequests = plannedHopRequests(current);
+          updated = setPlannedHops(updated, hopMemory.hopsFor(plannedRequests));
+          settlePlanned(plannedRequests);
+          settleRemaining(remainingRequests);
+          settledRevision.current = rev;
+        } else {
+          const editPending = settledRevision.current !== rev;
+          setMissingHops((previous) => ({
+            ...previous,
+            remaining: gpsRefreshMissingHops(
+              remainingRequests,
+              hopMemory,
+              [...previous.remaining, ...previous.planned],
+              editPending,
+            ),
+          }));
         }
         publish(updated);
         setFiguresReady(true);
@@ -348,8 +403,11 @@ export function Ride({
         needsDriveTimeRecovery.current = true;
         const requests = remainingHopRequests(positioned);
         if (requests.every((request) => hopMemory.has(request))) {
+          settleRemaining(requests);
           publish(
-            setRemainingHops(snapshotRef.current, hopMemory.hopsFor(requests)),
+            withRecoveredPlanned(
+              setRemainingHops(snapshotRef.current, hopMemory.hopsFor(requests)),
+            ),
           );
           setFiguresReady(true);
         }
@@ -358,7 +416,21 @@ export function Ride({
       const remaining = await loadGpsRemaining(positioned);
       needsDriveTimeRecovery.current = false;
       if (revision.current !== rev) return;
-      publish(setRemainingHops(snapshotRef.current, remaining));
+      const editPending =
+        initialLoading.current || settledRevision.current !== rev;
+      const requests = remainingHopRequests(positioned);
+      setMissingHops((current) => ({
+        ...current,
+        remaining: gpsRefreshMissingHops(
+          requests,
+          hopMemory,
+          [...current.remaining, ...current.planned],
+          editPending,
+        ),
+      }));
+      publish(
+        withRecoveredPlanned(setRemainingHops(snapshotRef.current, remaining)),
+      );
       setFiguresReady(true);
       setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
     })()
@@ -480,8 +552,13 @@ export function Ride({
     let updated = snapshotRef.current;
     if (plannedRequests) {
       updated = setPlannedHops(updated, hopMemory.hopsFor(plannedRequests));
+      settlePlanned(plannedRequests);
+    } else {
+      updated = withRecoveredPlanned(updated);
     }
     updated = setRemainingHops(updated, hopMemory.hopsFor(remainingRequests));
+    settleRemaining(remainingRequests);
+    settledRevision.current = rev;
     publish(updated);
     setFiguresReady(true);
   }
@@ -686,6 +763,9 @@ export function Ride({
     gpsMissingReason,
     liveGps,
   });
+  const missingRideHops = figuresReady
+    ? visibleMissingHops(snapshot, missingHops, hopMemory)
+    : [];
   const routeItems = routeItemsOnLeg(snapshot);
   const visibleRouteItems = showOpsStops
     ? routeItems
@@ -758,6 +838,7 @@ export function Ride({
         <p className="mb-3 text-lg text-red-600">{saveError}</p>
       ) : null}
       <Glance view={view} ready={figuresReady} />
+      <MissingHopWarning hops={missingRideHops} />
 
       {pendingPositions > 0 ? (
         <p className="mt-3 text-base text-neutral-700" role="status">
@@ -971,6 +1052,23 @@ function LegPicker({
         </button>
       </div>
     </details>
+  );
+}
+
+const MISSING_HOPS_SHOWN = 3;
+
+export function MissingHopWarning({ hops }: { hops: HopRequest[] }) {
+  if (hops.length === 0) return null;
+  const labels = hops.slice(0, MISSING_HOPS_SHOWN).map(missingHopLabel);
+  const more = hops.length - labels.length;
+  return (
+    <p
+      role="status"
+      className="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-base text-amber-900"
+    >
+      <strong>Missing travel time:</strong> {labels.join(", ")}
+      {more > 0 ? ` and ${more} more` : ""}. Ride times may be too short.
+    </p>
   );
 }
 
