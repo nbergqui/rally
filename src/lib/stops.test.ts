@@ -25,6 +25,8 @@ import {
   resetTempStopIdsForTests,
   restPeriodFromDate,
   restPeriodFromLocalMinutes,
+  canMoveRouteItem,
+  moveRouteItem,
   routeItemsOnLeg,
   stopKey,
   visitControlFor,
@@ -636,5 +638,50 @@ describe("flanking bonuses and meal coords", () => {
       latitude: 43,
       longitude: -89,
     });
+  });
+});
+
+describe("route item reordering", () => {
+  it("lets the first bonus move down past a tied gas stop", () => {
+    const ride = snapshot({
+      bonuses: [
+        bonus({ BonusCode: "START", BonusID: 1, Ordinal: 1, Points: 0 }),
+        bonus({ BonusCode: "MID", BonusID: 2, Ordinal: 10 }),
+        bonus({ BonusCode: "END", BonusID: 3, Ordinal: 999, Points: 0 }),
+      ],
+      stops: [
+        {
+          StopId: 1,
+          Leg: LEG,
+          StopType: "gas",
+          Ordinal: 1,
+          DwellMinutes: 10,
+          Visited: false,
+          ScheduledMinutes: null,
+        },
+      ],
+    });
+    expect(routeItemsOnLeg(ride).map((item) => item.key)).toEqual([
+      "bonus:START",
+      "stop:1",
+      "bonus:MID",
+      "bonus:END",
+    ]);
+    expect(canMoveRouteItem(ride, "bonus:START", "down")).toBe(true);
+    const moved = moveRouteItem(ride, "bonus:START", "down");
+    expect(routeItemsOnLeg(moved).map((item) => item.key)).toEqual([
+      "stop:1",
+      "bonus:START",
+      "bonus:MID",
+      "bonus:END",
+    ]);
+    const midAheadOfStart = moveRouteItem(
+      moveRouteItem(ride, "bonus:MID", "up"),
+      "bonus:MID",
+      "up",
+    );
+    expect(routeItemsOnLeg(midAheadOfStart).map((item) => item.key)[0]).toBe(
+      "bonus:MID",
+    );
   });
 });

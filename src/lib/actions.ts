@@ -66,13 +66,24 @@ export async function persistPositionFixes(input: unknown): Promise<void> {
   await savePositionFixes(fixes);
 }
 
-export async function persistInclude(bonusCode: string, include: boolean) {
+export async function persistInclude(
+  bonusCode: string,
+  include: boolean,
+  ordinal?: number,
+) {
   const parsed = z
-    .object({ bonusCode: bonusCodeSchema, include: z.boolean() })
-    .parse({ bonusCode, include });
+    .object({
+      bonusCode: bonusCodeSchema,
+      include: z.boolean(),
+      ordinal: z.number().int().optional(),
+    })
+    .parse({ bonusCode, include, ordinal });
   const result = await getPrisma().rallyBonuses.updateMany({
     where: { BonusCode: parsed.bonusCode },
-    data: { Include: parsed.include },
+    data:
+      parsed.ordinal != null
+        ? { Include: parsed.include, Ordinal: parsed.ordinal }
+        : { Include: parsed.include },
   });
   if (result.count === 0) throw new Error("Bonus not found");
 }

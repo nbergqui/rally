@@ -10,6 +10,7 @@ import {
   hasCoordinates,
   includedOnLeg,
   setOrdinals,
+  shiftActiveRouteOrdinals,
   STOP_TYPES,
   unvisitedIncluded,
 } from "./snapshot";
@@ -958,36 +959,88 @@ export function moveRouteItem(
   const index = items.findIndex((item) => item.key === key);
   const neighbor = items[direction === "up" ? index - 1 : index + 1];
   const current = items[index];
-  return swapRouteItemOrdinals(snapshot, current, neighbor);
+  return swapRouteItemOrdinals(snapshot, current, neighbor, direction);
+}
+
+function routeItemOrdinal(item: RouteItem): number {
+  return item.kind === "bonus" ? item.bonus.Ordinal : item.stop.Ordinal;
+}
+
+function setRouteItemOrdinal(
+  snapshot: Snapshot,
+  item: RouteItem,
+  ordinal: number,
+): Snapshot {
+  if (item.kind === "bonus") {
+    return setOrdinals(snapshot, [
+      { BonusCode: item.bonus.BonusCode, Ordinal: ordinal },
+    ]);
+  }
+  return applyStopOrdinal(snapshot, item.stop.StopId, ordinal);
+}
+
+function exceptRouteItem(item: RouteItem): {
+  bonusCode?: string;
+  stopId?: number;
+} {
+  return item.kind === "bonus"
+    ? { bonusCode: item.bonus.BonusCode }
+    : { stopId: item.stop.StopId };
 }
 
 function swapRouteItemOrdinals(
   snapshot: Snapshot,
   a: RouteItem,
   b: RouteItem,
+  direction: "up" | "down",
 ): Snapshot {
-  let next = snapshot;
-  if (a.kind === "bonus" && b.kind === "bonus") {
-    return setOrdinals(next, [
-      { BonusCode: a.bonus.BonusCode, Ordinal: b.bonus.Ordinal },
-      { BonusCode: b.bonus.BonusCode, Ordinal: a.bonus.Ordinal },
+  const ordinalA = routeItemOrdinal(a);
+  const ordinalB = routeItemOrdinal(b);
+  if (ordinalA !== ordinalB) {
+    let next = snapshot;
+    if (a.kind === "bonus" && b.kind === "bonus") {
+      return setOrdinals(next, [
+        { BonusCode: a.bonus.BonusCode, Ordinal: b.bonus.Ordinal },
+        { BonusCode: b.bonus.BonusCode, Ordinal: a.bonus.Ordinal },
+      ]);
+    }
+    if (a.kind === "stop" && b.kind === "stop") {
+      next = applyStopOrdinal(next, a.stop.StopId, b.stop.Ordinal);
+      next = applyStopOrdinal(next, b.stop.StopId, a.stop.Ordinal);
+      return next;
+    }
+    const bonusItem = a.kind === "bonus" ? a : b;
+    const stopItem = a.kind === "stop" ? a : b;
+    if (bonusItem.kind !== "bonus" || stopItem.kind !== "stop") return snapshot;
+    const bonusOrdinal = bonusItem.bonus.Ordinal;
+    const stopOrdinal = stopItem.stop.Ordinal;
+    next = setOrdinals(next, [
+      { BonusCode: bonusItem.bonus.BonusCode, Ordinal: stopOrdinal },
     ]);
-  }
-  if (a.kind === "stop" && b.kind === "stop") {
-    next = applyStopOrdinal(next, a.stop.StopId, b.stop.Ordinal);
-    next = applyStopOrdinal(next, b.stop.StopId, a.stop.Ordinal);
+    next = applyStopOrdinal(next, stopItem.stop.StopId, bonusOrdinal);
     return next;
   }
-  const bonusItem = a.kind === "bonus" ? a : b;
-  const stopItem = a.kind === "stop" ? a : b;
-  if (bonusItem.kind !== "bonus" || stopItem.kind !== "stop") return snapshot;
-  const bonusOrdinal = bonusItem.bonus.Ordinal;
-  const stopOrdinal = stopItem.stop.Ordinal;
-  next = setOrdinals(next, [
-    { BonusCode: bonusItem.bonus.BonusCode, Ordinal: stopOrdinal },
-  ]);
-  next = applyStopOrdinal(next, stopItem.stop.StopId, bonusOrdinal);
-  return next;
+
+  // Equal ordinals: bonuses sort before stops, so a plain swap is a no-op.
+  // Nudge the moved item one step past the neighbor and open a gap if needed.
+  if (direction === "down") {
+    const target = ordinalB + 1;
+    const shifted = shiftActiveRouteOrdinals(
+      snapshot,
+      (ordinal) => ordinal >= target,
+      1,
+      exceptRouteItem(a),
+    );
+    return setRouteItemOrdinal(shifted, a, target);
+  }
+  const target = ordinalB - 1;
+  const shifted = shiftActiveRouteOrdinals(
+    snapshot,
+    (ordinal) => ordinal <= target,
+    -1,
+    exceptRouteItem(a),
+  );
+  return setRouteItemOrdinal(shifted, a, target);
 }
 
 export function dwellMinutesOnUnvisitedStops(snapshot: Snapshot): number {
