@@ -22,6 +22,14 @@ function codePair(fromBonusCode: string, toBonusCode: string): string {
 export class HopMemory {
   private readonly figures = new Map<string, HopFigures>();
   private readonly pending = new Map<string, Promise<void>>();
+  private generation = 0;
+
+  /** Forget every hop. Batches already in flight will not refill this store. */
+  clear() {
+    this.generation += 1;
+    this.figures.clear();
+    this.pending.clear();
+  }
 
   has(request: HopRequest): boolean {
     return this.figures.has(directionsCacheId(request));
@@ -79,8 +87,11 @@ export class HopMemory {
       toFetch.push(request);
     }
     if (toFetch.length > 0) {
+      const generation = this.generation;
       const batch = fetchBatch(toFetch)
-        .then((hops) => this.remember(toFetch, hops))
+        .then((hops) => {
+          if (generation === this.generation) this.remember(toFetch, hops);
+        })
         .finally(() => {
           for (const id of ids) {
             if (this.pending.get(id) === batch) this.pending.delete(id);

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  clearDirectionsCache,
   fetchGpsRefreshHops,
   fetchHops,
   persistDeleteStop,
@@ -14,6 +15,7 @@ import {
   persistStopVisited,
   persistVisited,
 } from "../lib/actions";
+import { clearCacheAndReloadHops, type CacheClearResult } from "../lib/cache-clear";
 import {
   eta,
   etaForRouteItem,
@@ -106,6 +108,7 @@ import {
   type RouteItem,
 } from "../lib/stops";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
+import { CacheClearControl } from "./cache-clear-control";
 import { VisitChecklistModal } from "./visit-checklist-modal";
 
 function writeLegParam(leg: number) {
@@ -759,6 +762,45 @@ export function Ride({
     }
   }
 
+  async function onClearDirectionsCache(): Promise<CacheClearResult> {
+    if (initialLoading.current && initialLoad.current) await initialLoad.current;
+    const result = await clearCacheAndReloadHops({
+      clearCache: clearDirectionsCache,
+      memory: hopMemory,
+      fetchHops,
+      currentSnapshot: () => snapshotRef.current,
+      onCleared: () => {
+        // Drop results from loads that started before the clear.
+        revision.current += 1;
+        settledPlanned.current = null;
+        setMissingHops(NO_MISSING_HOPS);
+      },
+    });
+    if (result.kind === "clear-failed") return result;
+
+    const current = snapshotRef.current;
+    const plannedRequests = plannedHopRequests(current);
+    const remainingRequests = remainingHopRequests(current);
+    settlePlanned(plannedRequests);
+    settleRemaining(remainingRequests);
+    settledRevision.current = revision.current;
+    publish(
+      setRemainingHops(
+        setPlannedHops(current, hopMemory.hopsFor(plannedRequests)),
+        hopMemory.hopsFor(remainingRequests),
+      ),
+    );
+    setFiguresReady(true);
+    if (result.kind === "reload-failed") {
+      needsDriveTimeRecovery.current = true;
+      setSaveError(DRIVE_TIMES_ERROR);
+    } else {
+      needsDriveTimeRecovery.current = false;
+      setSaveError((error) => (error === DRIVE_TIMES_ERROR ? null : error));
+    }
+    return result;
+  }
+
   const view = glance(snapshot, now, {
     gpsMissingReason,
     liveGps,
@@ -970,6 +1012,8 @@ export function Ride({
         snapshot={snapshot}
         onSwitchLeg={onSwitchLeg}
       />
+
+      <CacheClearControl onClear={onClearDirectionsCache} />
 
       {checklistItem ? (
         <VisitChecklistModal

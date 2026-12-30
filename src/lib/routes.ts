@@ -92,6 +92,17 @@ async function writeCache(request: HopRequest, responseJson: string) {
   }
 }
 
+/**
+ * Manual cache clear: delete every RallyDirectionsCache row and forget
+ * unroutable pairs so the next request asks Azure again. Returns rows deleted.
+ */
+export async function deleteDirectionsCache(): Promise<number> {
+  const { count } = await getPrisma().rallyDirectionsCache.deleteMany({});
+  unroutableUntil.clear();
+  console.log(`Directions cache cleared: ${plural(count, "row")} deleted`);
+  return count;
+}
+
 function markUnroutable(request: HopRequest) {
   unroutableUntil.set(directionsCacheId(request), Date.now() + UNROUTABLE_TTL_MS);
 }

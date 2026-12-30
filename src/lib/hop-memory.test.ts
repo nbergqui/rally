@@ -137,3 +137,30 @@ describe("HopMemory load", () => {
     ]);
   });
 });
+
+describe("HopMemory clear", () => {
+  it("forgets known hops so the next load fetches them again", async () => {
+    const memory = new HopMemory();
+    await memory.load([ab, bc], echoHops);
+    memory.clear();
+    expect(memory.hopsFor([ab, bc])).toEqual([]);
+
+    const fetchHops = vi.fn(echoHops);
+    await memory.load([ab, bc], fetchHops);
+    expect(fetchHops).toHaveBeenCalledWith([ab, bc]);
+  });
+
+  it("ignores a batch that was in flight before the clear", async () => {
+    const memory = new HopMemory();
+    let release: (hops: Hop[]) => void = () => {};
+    const stale = memory.load(
+      [ab],
+      () => new Promise<Hop[]>((resolve) => (release = resolve)),
+    );
+    memory.clear();
+    await memory.load([ab], async () => [{ ...hopFor(ab), travelTimeMinutes: 30 }]);
+    release([hopFor(ab)]);
+    await stale;
+    expect(memory.hopsFor([ab])[0].travelTimeMinutes).toBe(30);
+  });
+});

@@ -6,7 +6,7 @@ import {
   latestRiderPositionOrderBy,
   positionFromRiderRow,
 } from "./rider-position";
-import { getGpsRefreshHops, getHops } from "./routes";
+import { deleteDirectionsCache, getGpsRefreshHops, getHops } from "./routes";
 import {
   POSITION_FLUSH_BATCH_SIZE,
   positionFixSchema,
@@ -42,6 +42,11 @@ const gpsRefreshHopsSchema = z.object({
 export async function fetchGpsRefreshHops(input: unknown): Promise<Hop[]> {
   const { live, cachedOnly } = gpsRefreshHopsSchema.parse(input);
   return getGpsRefreshHops(live, cachedOnly);
+}
+
+/** Delete every cached directions row. Returns how many were removed. */
+export async function clearDirectionsCache(): Promise<number> {
+  return deleteDirectionsCache();
 }
 
 export async function loadLastKnownPosition(): Promise<Position | null> {
