@@ -12,9 +12,11 @@ import {
   plannedHopRequests,
   remainingBonusHopRequests,
   remainingHopRequests,
+  applyBonusLayoverDefault,
   setActiveLeg,
   setInclude,
   setLayover,
+  setRideSettings,
   setPosition,
   setVisited,
   type Bonus,
@@ -307,6 +309,34 @@ describe("snapshot edits", () => {
       Include: true,
       Ordinal: 10,
     });
+  });
+
+  it("stores ride settings on the snapshot", () => {
+    const start = snapshot([bonus()]);
+    const next = setRideSettings(start, {
+      gasMilesToEmpty: 180,
+      gasDwellMinutes: 12,
+      mealScheduledMinutes: 13 * 60,
+      mealDwellMinutes: 30,
+      restScheduledMinutes: 21 * 60,
+      restDwellMinutes: 300,
+      bonusLayoverMinutes: 8,
+      gpsRefreshMinutes: 10,
+    });
+    expect(next.settings?.gasMilesToEmpty).toBe(180);
+    expect(next.settings?.gpsRefreshMinutes).toBe(10);
+  });
+
+  it("applies the bonus layover default to included bonuses on the active leg", () => {
+    const start = snapshot([
+      bonus({ BonusCode: "A", Include: true, LayoverMinutes: 5 }),
+      bonus({ BonusCode: "B", Include: false, LayoverMinutes: 5 }),
+      bonus({ BonusCode: "C", Leg: 1, Include: true, LayoverMinutes: 5 }),
+    ]);
+    const next = applyBonusLayoverDefault(start, 8);
+    expect(next.bonuses.find((item) => item.BonusCode === "A")?.LayoverMinutes).toBe(8);
+    expect(next.bonuses.find((item) => item.BonusCode === "B")?.LayoverMinutes).toBe(5);
+    expect(next.bonuses.find((item) => item.BonusCode === "C")?.LayoverMinutes).toBe(5);
   });
 
   it("stores a negative layover as zero", () => {

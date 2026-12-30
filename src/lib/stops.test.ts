@@ -289,6 +289,33 @@ describe("meal/rest clock placement", () => {
 describe("recalculateOpsStops", () => {
   beforeEach(() => resetTempStopIdsForTests());
 
+  it("reads gas, meal, and rest defaults from snapshot settings", () => {
+    const result = recalculateOpsStops(
+      snapshot({
+        settings: {
+          gasMilesToEmpty: 200,
+          gasDwellMinutes: 12,
+          mealScheduledMinutes: 13 * 60,
+          mealDwellMinutes: 30,
+          restScheduledMinutes: 21 * 60,
+          restDwellMinutes: 300,
+          bonusLayoverMinutes: 8,
+          gpsRefreshMinutes: 10,
+        },
+      }),
+      200,
+    );
+    const gas = result.stops.filter((stop) => stop.StopType === "gas");
+    const meals = result.stops.filter((stop) => stop.StopType === "meal");
+    const rests = result.stops.filter((stop) => stop.StopType === "rest");
+    expect(gas.length).toBeGreaterThan(0);
+    expect(gas.every((stop) => stop.DwellMinutes === 12)).toBe(true);
+    expect(meals.every((stop) => stop.DwellMinutes === 30)).toBe(true);
+    expect(meals.every((stop) => stop.ScheduledMinutes === 13 * 60)).toBe(true);
+    expect(rests.every((stop) => stop.DwellMinutes === 300)).toBe(true);
+    expect(rests.every((stop) => stop.ScheduledMinutes === 21 * 60)).toBe(true);
+  });
+
   it("builds gas, meal, and rest and renumbers ordinals", () => {
     const result = recalculateOpsStops(snapshot(), 250);
     expect(result.stops.some((stop) => stop.StopType === "gas")).toBe(true);

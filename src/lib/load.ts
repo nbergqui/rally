@@ -6,6 +6,12 @@ import {
   type Snapshot,
 } from "./snapshot";
 import { getPrisma } from "./db";
+import {
+  DEFAULT_RIDE_SETTINGS,
+  SETTINGS_ROW_ID,
+  rideSettingsFromRow,
+  rideSettingsToRow,
+} from "./ride-settings";
 
 function decimalToNumber(value: { toNumber(): number } | number | null): number | null {
   if (value == null) return null;
@@ -21,11 +27,20 @@ export async function loadSnapshot(
   preferredLeg: number | null = null,
 ): Promise<Snapshot> {
   const prisma = getPrisma();
-  const [bonuses, stops, legs] = await Promise.all([
+  const [bonuses, stops, legs, settingsRow] = await Promise.all([
     prisma.rallyBonuses.findMany({ orderBy: [{ Leg: "asc" }, { Ordinal: "asc" }] }),
     prisma.rallyStop.findMany({ orderBy: [{ Leg: "asc" }, { Ordinal: "asc" }] }),
     prisma.rallyLeg.findMany({ orderBy: { Leg: "asc" } }),
+    prisma.rallySettings.upsert({
+      where: { SettingsId: SETTINGS_ROW_ID },
+      create: {
+        SettingsId: SETTINGS_ROW_ID,
+        ...rideSettingsToRow(DEFAULT_RIDE_SETTINGS),
+      },
+      update: {},
+    }),
   ]);
+  const settings = rideSettingsFromRow(settingsRow);
 
   const legRows = legs.map((leg) => ({
     LegId: leg.LegId,
@@ -70,5 +85,6 @@ export async function loadSnapshot(
     hops: [],
     position: null,
     remainingHops: [],
+    settings,
   });
 }
