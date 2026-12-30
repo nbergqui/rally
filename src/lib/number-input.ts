@@ -2,6 +2,29 @@
 
 export const MINUTES_PER_DAY = 24 * 60;
 
+/** Gap from the visual viewport edge so the modal sits at the top of the window. */
+export const NUMBER_MODAL_VIEWPORT_MARGIN_PX = 12;
+
+export type VisualViewportBox = {
+  offsetTop: number;
+  height: number;
+};
+
+/**
+ * Place the number modal at the top of the visible window. On iPhone the
+ * on-screen keypad shrinks and can offset `visualViewport`, so layout-viewport
+ * centering would leave Done and Cancel under the keys.
+ */
+export function numberModalViewportBox(
+  viewport: VisualViewportBox | null,
+  fallbackHeight: number,
+  margin = NUMBER_MODAL_VIEWPORT_MARGIN_PX,
+): { top: number; maxHeight: number } {
+  const top = (viewport?.offsetTop ?? 0) + margin;
+  const height = viewport?.height ?? fallbackHeight;
+  return { top, maxHeight: Math.max(0, height - margin * 2) };
+}
+
 export function integerDraftFromValue(value: number): string {
   return Number.isFinite(value) ? String(Math.trunc(value)) : "";
 }

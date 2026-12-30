@@ -3,6 +3,7 @@ import {
   clockDraftFromMinutes,
   formatClockMinutes,
   integerDraftFromValue,
+  numberModalViewportBox,
   parseClockDraft,
   parseIntegerDraft,
   sanitizeClockDraft,
@@ -60,5 +61,23 @@ describe("clock number drafts", () => {
     expect(parseClockDraft("12:00", "AM")).toBe(0);
     expect(parseClockDraft("13:00", "PM")).toBeNull();
     expect(parseClockDraft("12:60", "PM")).toBeNull();
+  });
+});
+
+describe("number modal viewport placement", () => {
+  it("pins the modal to the top of the layout viewport", () => {
+    expect(numberModalViewportBox(null, 844)).toEqual({
+      top: 12,
+      maxHeight: 820,
+    });
+  });
+
+  it("follows the visual viewport when the iPhone keypad shrinks it", () => {
+    expect(
+      numberModalViewportBox({ offsetTop: 48, height: 420 }, 844),
+    ).toEqual({
+      top: 60,
+      maxHeight: 396,
+    });
   });
 });

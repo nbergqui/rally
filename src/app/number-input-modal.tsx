@@ -5,6 +5,7 @@ import {
   clockDraftFromMinutes,
   formatClockMinutes,
   integerDraftFromValue,
+  numberModalViewportBox,
   parseClockDraft,
   parseIntegerDraft,
   sanitizeClockDraft,
@@ -101,6 +102,15 @@ type NumberInputModalProps = {
   | { mode: "clock"; value: number }
 );
 
+/**
+ * iPhone Chrome blurs the focused keypad field on pointer down. That dismisses
+ * the keyboard, the visual viewport jumps, and the following click never lands
+ * on Done or Cancel. Keep the field focused until the tap completes.
+ */
+function keepKeypadFocus(event: { preventDefault: () => void }) {
+  event.preventDefault();
+}
+
 export function NumberInputModal(props: NumberInputModalProps) {
   const { title, onDone, onCancel } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -128,10 +138,28 @@ export function NumberInputModal(props: NumberInputModalProps) {
     const previousOverflow = document.body.style.overflow;
     dialog.showModal();
     document.body.style.overflow = "hidden";
+    const pinToVisibleWindow = () => {
+      const viewport = window.visualViewport;
+      const box = numberModalViewportBox(
+        viewport
+          ? { offsetTop: viewport.offsetTop, height: viewport.height }
+          : null,
+        window.innerHeight,
+      );
+      dialog.style.top = `${box.top}px`;
+      dialog.style.maxHeight = `${box.maxHeight}px`;
+    };
+    pinToVisibleWindow();
+    window.visualViewport?.addEventListener("resize", pinToVisibleWindow);
+    window.visualViewport?.addEventListener("scroll", pinToVisibleWindow);
+    window.addEventListener("resize", pinToVisibleWindow);
     const input = inputRef.current;
     input?.focus();
     input?.select();
     return () => {
+      window.visualViewport?.removeEventListener("resize", pinToVisibleWindow);
+      window.visualViewport?.removeEventListener("scroll", pinToVisibleWindow);
+      window.removeEventListener("resize", pinToVisibleWindow);
       dialog.close();
       document.body.style.overflow = previousOverflow;
       if (previousFocus?.isConnected) {
@@ -224,6 +252,7 @@ export function NumberInputModal(props: NumberInputModalProps) {
                     ? "border-neutral-800 bg-neutral-800 text-white"
                     : "border-neutral-400"
                 }`}
+                onPointerDown={keepKeypadFocus}
                 onClick={() => setClockPeriod(period)}
               >
                 {period}
@@ -239,6 +268,7 @@ export function NumberInputModal(props: NumberInputModalProps) {
         <button
           type="button"
           className="mt-4 min-h-14 w-full rounded border border-neutral-800 bg-white px-4 text-xl"
+          onPointerDown={keepKeypadFocus}
           onClick={clearDraft}
         >
           Clear
@@ -248,6 +278,7 @@ export function NumberInputModal(props: NumberInputModalProps) {
         <button
           type="button"
           className="min-h-11 flex-1 rounded border border-neutral-400 px-4 text-lg"
+          onPointerDown={keepKeypadFocus}
           onClick={onCancel}
         >
           Cancel
@@ -255,6 +286,7 @@ export function NumberInputModal(props: NumberInputModalProps) {
         <button
           type="button"
           className="min-h-11 flex-1 rounded bg-neutral-800 px-4 text-lg text-white"
+          onPointerDown={keepKeypadFocus}
           onClick={confirm}
         >
           Done
