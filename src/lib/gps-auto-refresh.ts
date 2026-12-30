@@ -1,11 +1,14 @@
 export const GPS_REFRESH_STORAGE_KEY = "rally.gpsRefreshMinutes";
 export const DEFAULT_GPS_REFRESH_MINUTES = 5;
-
-/** 0 turns automatic refresh off. */
-export const GPS_REFRESH_OPTIONS = [0, 1, 2, 5, 10, 15, 30, 60] as const;
+/** 0 turns automatic refresh off. One day is the longest accepted interval. */
+export const MAX_GPS_REFRESH_MINUTES = 24 * 60;
 
 export function isGpsRefreshInterval(value: number): boolean {
-  return (GPS_REFRESH_OPTIONS as readonly number[]).includes(value);
+  return (
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_GPS_REFRESH_MINUTES
+  );
 }
 
 /**

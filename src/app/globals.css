@@ -116,6 +116,34 @@ summary::-webkit-details-marker {
   background: rgb(0 0 0 / 0.5);
 }
 
+.number-input-modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: calc(100% - 1.5rem);
+  max-width: 28rem;
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #d4d4d4;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.2);
+}
+
+.number-input-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.number-input-modal:focus {
+  outline: none;
+}
+
+.number-input-modal::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
 .ride-list > summary {
   display: flex;
   min-height: 2.75rem;

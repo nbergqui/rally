@@ -1,6 +1,6 @@
 # Automatic GPS refresh
 
-The ride screen takes a GPS fix when it loads and then refreshes automatically every 5 minutes by default. **Auto-refresh GPS** lets the rider choose 1, 2, 5, 10, 15, 30, or 60 minutes, or turn automatic refresh off. The choice is saved in that browser's local storage. Changing the interval starts a new interval.
+The ride screen takes a GPS fix when it loads and then refreshes automatically every 5 minutes by default. **Auto-refresh GPS** lets the rider enter a whole number of minutes from 0 to 1440. `0` turns automatic refresh off. The choice is saved in that browser's local storage. Changing the interval starts a new interval. The glance clock and cushion update on that same interval, and every second when automatic refresh is Off.
 
 Every successful fix, including the initial one, is saved as a new row in `RallyRiderPosition`. `UpdatedAt` contains the time the device recorded the fix. Failed GPS requests do not add rows.
 
