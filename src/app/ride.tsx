@@ -128,6 +128,7 @@ import {
   visitControlFor,
   type RouteItem,
 } from "../lib/stops";
+import { hoursLookClosed } from "../lib/available-hours";
 import { formatEtaClock, resolveEtaTimeZone } from "../lib/timezone";
 import { CacheClearControl } from "./cache-clear-control";
 import { ClockField, NumberField } from "./number-input-modal";
@@ -1181,8 +1182,12 @@ export function Ride({
             >
               <summary className="cursor-pointer py-3 text-lg">
                 <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
+                <ClosedHoursWarning bonus={bonus} at={now} />
               </summary>
               <div className="py-3 text-lg">
+                <p>
+                  {bonus.Description} | Hours: {bonus.AvailableHours}
+                </p>
                 <div className="stop-card-actions mt-4">
                   <button
                     type="button"
@@ -1440,6 +1445,22 @@ function LegPicker({
   );
 }
 
+function ClosedHoursWarning({ bonus, at }: { bonus: Bonus; at: Date }) {
+  const timeZone = resolveEtaTimeZone({
+    latitude: bonus.Latitude,
+    longitude: bonus.Longitude,
+  });
+  if (!hoursLookClosed(bonus.AvailableHours, at, timeZone)) return null;
+  return (
+    <p
+      role="status"
+      className="mt-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-base text-amber-900"
+    >
+      Looks closed
+    </p>
+  );
+}
+
 const MISSING_HOPS_SHOWN = 3;
 
 export function MissingHopWarning({ hops }: { hops: HopRequest[] }) {
@@ -1569,6 +1590,7 @@ function IncludedBonus({
         className="cursor-pointer py-3 text-lg"
       >
         <strong>{bonus.BonusCode} | {bonus.BonusName}</strong> | {bonus.Points}p
+        <ClosedHoursWarning bonus={bonus} at={arrival ?? now} />
       </summary>
       <div className="py-3 text-lg">
         <p>
