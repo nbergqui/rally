@@ -568,11 +568,21 @@ export function Ride({
 
   async function onInclude(bonus: Bonus, include: boolean) {
     const rev = ++revision.current;
-    const next = setInclude(snapshotRef.current, bonus.BonusCode, include);
+    const next = setInclude(
+      snapshotRef.current,
+      bonus.BonusCode,
+      include,
+      new Date(),
+    );
     setItemExpanded(`bonus:${bonus.BonusCode}`, false);
     publish(next);
     try {
-      await persistInclude(bonus.BonusCode, include);
+      const saved = next.bonuses.find((item) => item.BonusCode === bonus.BonusCode);
+      await persistInclude(
+        bonus.BonusCode,
+        include,
+        include ? saved?.Ordinal : undefined,
+      );
     } catch {
       setSaveError("Not saved");
       return;

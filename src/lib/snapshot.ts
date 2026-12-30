@@ -273,7 +273,10 @@ export function applyStopOrdinal(
 export function includedOnLeg(snapshot: Snapshot): Bonus[] {
   return snapshot.bonuses
     .filter((bonus) => bonus.Leg === snapshot.activeLeg && bonus.Include)
-    .sort((a, b) => a.Ordinal - b.Ordinal);
+    .sort(
+      (a, b) =>
+        a.Ordinal - b.Ordinal || a.BonusCode.localeCompare(b.BonusCode),
+    );
 }
 
 export function availableOnLeg(snapshot: Snapshot): Bonus[] {
@@ -313,14 +316,55 @@ function replaceBonus(
   return parseSnapshot({ ...snapshot, bonuses });
 }
 
+/** True when now is at or after the active leg's start time. */
+export function legHasStarted(snapshot: Snapshot, now: Date): boolean {
+  const start = validInstant(activeLegRecord(snapshot)?.StartTime ?? null);
+  return start != null && now.getTime() >= start.getTime();
+}
+
+function includedRouteOrdinals(snapshot: Snapshot): number[] {
+  const bonusOrdinals = snapshot.bonuses
+    .filter((bonus) => bonus.Leg === snapshot.activeLeg && bonus.Include)
+    .map((bonus) => bonus.Ordinal);
+  const stopOrdinals = snapshot.stops
+    .filter((stop) => stop.Leg === snapshot.activeLeg)
+    .map((stop) => stop.Ordinal);
+  return [...bonusOrdinals, ...stopOrdinals];
+}
+
+/**
+ * Include or exclude a bonus. A newly included bonus keeps the rest of the
+ * route as saved: before leg start it is appended, after leg start it is
+ * placed first. Exclude leaves the stored ordinal unchanged.
+ */
 export function setInclude(
   snapshot: Snapshot,
   bonusCode: string,
   include: boolean,
+  now: Date,
 ): Snapshot {
+  const current = snapshot.bonuses.find((bonus) => bonus.BonusCode === bonusCode);
+  if (!current) {
+    throw new Error(`Bonus not found: ${bonusCode}`);
+  }
+  if (!include || current.Include) {
+    return replaceBonus(snapshot, bonusCode, (bonus) => ({
+      ...bonus,
+      Include: include,
+    }));
+  }
+
+  const ordinals = includedRouteOrdinals(snapshot);
+  let ordinal = current.Ordinal;
+  if (ordinals.length > 0) {
+    ordinal = legHasStarted(snapshot, now)
+      ? Math.min(...ordinals) - 1
+      : Math.max(...ordinals) + 1;
+  }
   return replaceBonus(snapshot, bonusCode, (bonus) => ({
     ...bonus,
-    Include: include,
+    Include: true,
+    Ordinal: ordinal,
   }));
 }
 
@@ -366,7 +410,35 @@ export function canMoveDown(snapshot: Snapshot, bonusCode: string): boolean {
   return index >= 0 && index < bonuses.length - 1;
 }
 
-/** Swap ordinals with the included neighbor. Does not renumber the list. */
+function shiftIncludedBonusOrdinals(
+  snapshot: Snapshot,
+  shouldShift: (ordinal: number) => boolean,
+  delta: number,
+  exceptBonusCode: string,
+): Snapshot {
+  let next = snapshot;
+  for (const bonus of snapshot.bonuses) {
+    if (
+      bonus.Leg !== snapshot.activeLeg ||
+      !bonus.Include ||
+      bonus.BonusCode === exceptBonusCode ||
+      !shouldShift(bonus.Ordinal)
+    ) {
+      continue;
+    }
+    next = replaceBonus(next, bonus.BonusCode, (item) => ({
+      ...item,
+      Ordinal: item.Ordinal + delta,
+    }));
+  }
+  return next;
+}
+
+/**
+ * Swap ordinals with the included neighbor. Does not renumber the list.
+ * Equal ordinals still change order: the moved bonus is nudged past the
+ * neighbor and any colliding included bonuses shift to keep a one-step move.
+ */
 export function moveBonus(
   snapshot: Snapshot,
   bonusCode: string,
@@ -382,10 +454,70 @@ export function moveBonus(
   const index = bonuses.findIndex((bonus) => bonus.BonusCode === bonusCode);
   const neighbor = bonuses[direction === "up" ? index - 1 : index + 1];
   const current = bonuses[index];
-  const next = setOrdinals(snapshot, [
-    { BonusCode: current.BonusCode, Ordinal: neighbor.Ordinal },
-    { BonusCode: neighbor.BonusCode, Ordinal: current.Ordinal },
+  if (current.Ordinal !== neighbor.Ordinal) {
+    return setOrdinals(snapshot, [
+      { BonusCode: current.BonusCode, Ordinal: neighbor.Ordinal },
+      { BonusCode: neighbor.BonusCode, Ordinal: current.Ordinal },
+    ]);
+  }
+
+  if (direction === "down") {
+    const target = neighbor.Ordinal + 1;
+    const shifted = shiftIncludedBonusOrdinals(
+      snapshot,
+      (ordinal) => ordinal >= target,
+      1,
+      current.BonusCode,
+    );
+    return setOrdinals(shifted, [
+      { BonusCode: current.BonusCode, Ordinal: target },
+    ]);
+  }
+
+  const target = neighbor.Ordinal - 1;
+  const shifted = shiftIncludedBonusOrdinals(
+    snapshot,
+    (ordinal) => ordinal <= target,
+    -1,
+    current.BonusCode,
+  );
+  return setOrdinals(shifted, [
+    { BonusCode: current.BonusCode, Ordinal: target },
   ]);
+}
+
+/** Shift included-route ordinals on the active leg (bonuses and ops stops). */
+export function shiftActiveRouteOrdinals(
+  snapshot: Snapshot,
+  shouldShift: (ordinal: number) => boolean,
+  delta: number,
+  except: { bonusCode?: string; stopId?: number } = {},
+): Snapshot {
+  let next = snapshot;
+  for (const bonus of snapshot.bonuses) {
+    if (
+      bonus.Leg !== snapshot.activeLeg ||
+      !bonus.Include ||
+      bonus.BonusCode === except.bonusCode ||
+      !shouldShift(bonus.Ordinal)
+    ) {
+      continue;
+    }
+    next = replaceBonus(next, bonus.BonusCode, (item) => ({
+      ...item,
+      Ordinal: item.Ordinal + delta,
+    }));
+  }
+  for (const stop of snapshot.stops) {
+    if (
+      stop.Leg !== snapshot.activeLeg ||
+      stop.StopId === except.stopId ||
+      !shouldShift(stop.Ordinal)
+    ) {
+      continue;
+    }
+    next = applyStopOrdinal(next, stop.StopId, stop.Ordinal + delta);
+  }
   return next;
 }
 

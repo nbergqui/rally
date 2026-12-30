@@ -7,6 +7,7 @@ import {
   chooseDefaultActiveLeg,
   gpsHopRequest,
   includedOnLeg,
+  legHasStarted,
   moveBonus,
   plannedHopRequests,
   remainingBonusHopRequests,
@@ -196,25 +197,116 @@ describe("snapshot edits", () => {
     }),
   ]);
 
-  it("keeps the ordinal when a bonus is included or removed", () => {
-    const included = setInclude(start, "SIDE", true);
+  const beforeStart = new Date("2026-12-08T14:59:59.000Z");
+  const atStart = new Date("2026-12-08T15:00:00.000Z");
+  const afterStart = new Date("2026-12-08T15:00:01.000Z");
+
+  it("does not reshuffle saved included order on read", () => {
+    expect(includedOnLeg(start).map((item) => [item.BonusCode, item.Ordinal])).toEqual([
+      ["START", 1],
+      ["MID", 10],
+      ["END", 999],
+    ]);
+  });
+
+  it("appends a newly included bonus before the leg start and keeps exclude ordinals", () => {
+    expect(legHasStarted(start, beforeStart)).toBe(false);
+    const included = setInclude(start, "SIDE", true, beforeStart);
     expect(included.bonuses.find((item) => item.BonusCode === "SIDE")).toMatchObject({
       Include: true,
-      Ordinal: 50,
+      Ordinal: 1000,
     });
-    const removed = setInclude(included, "MID", false);
+    expect(includedOnLeg(included).map((item) => item.BonusCode)).toEqual([
+      "START",
+      "MID",
+      "END",
+      "SIDE",
+    ]);
+    const removed = setInclude(included, "MID", false, beforeStart);
     expect(removed.bonuses.find((item) => item.BonusCode === "MID")).toMatchObject({
       Include: false,
       Ordinal: 10,
     });
     expect(includedOnLeg(removed).map((item) => item.BonusCode)).toEqual([
       "START",
-      "SIDE",
       "END",
+      "SIDE",
     ]);
     expect(availableOnLeg(removed).map((item) => item.BonusCode)).toEqual([
       "MID",
     ]);
+  });
+
+  it("places a newly included bonus first at or after the leg start", () => {
+    expect(legHasStarted(start, atStart)).toBe(true);
+    expect(legHasStarted(start, afterStart)).toBe(true);
+    const included = setInclude(start, "SIDE", true, atStart);
+    expect(included.bonuses.find((item) => item.BonusCode === "SIDE")).toMatchObject({
+      Include: true,
+      Ordinal: 0,
+    });
+    expect(includedOnLeg(included).map((item) => item.BonusCode)).toEqual([
+      "SIDE",
+      "START",
+      "MID",
+      "END",
+    ]);
+    expect(
+      includedOnLeg(setInclude(start, "SIDE", true, afterStart)).map(
+        (item) => item.BonusCode,
+      ),
+    ).toEqual(["SIDE", "START", "MID", "END"]);
+  });
+
+  it("uses ops-stop ordinals when placing a new include at either end", () => {
+    const withStops = snapshot([
+      bonus({ BonusCode: "START", Ordinal: 10, Points: 0 }),
+      bonus({ BonusID: 2, BonusCode: "END", Ordinal: 30, Points: 0 }),
+      bonus({
+        BonusID: 4,
+        BonusCode: "SIDE",
+        Ordinal: 50,
+        Include: false,
+      }),
+    ]);
+    withStops.stops = [
+      {
+        StopId: 1,
+        Leg: LEG,
+        StopType: "gas",
+        Ordinal: 5,
+        DwellMinutes: 10,
+        Visited: false,
+        ScheduledMinutes: null,
+      },
+      {
+        StopId: 2,
+        Leg: LEG,
+        StopType: "rest",
+        Ordinal: 40,
+        DwellMinutes: 360,
+        Visited: false,
+        ScheduledMinutes: 22 * 60,
+      },
+    ];
+    expect(
+      setInclude(withStops, "SIDE", true, beforeStart).bonuses.find(
+        (item) => item.BonusCode === "SIDE",
+      )?.Ordinal,
+    ).toBe(41);
+    expect(
+      setInclude(withStops, "SIDE", true, afterStart).bonuses.find(
+        (item) => item.BonusCode === "SIDE",
+      )?.Ordinal,
+    ).toBe(4);
+  });
+
+  it("does not move a bonus that is already included", () => {
+    const again = setInclude(start, "MID", true, afterStart);
+    expect(again.bonuses.find((item) => item.BonusCode === "MID")).toMatchObject({
+      Include: true,
+      Ordinal: 10,
+    });
   });
 
   it("stores a negative layover as zero", () => {
@@ -239,10 +331,58 @@ describe("snapshot edits", () => {
     expect(moveBonus(start, "END", "down")).toBe(start);
   });
 
+  it("lets the first included bonus move down and another bonus move ahead of it", () => {
+    expect(canMoveDown(start, "START")).toBe(true);
+    expect(canMoveUp(start, "MID")).toBe(true);
+    const startDown = moveBonus(start, "START", "down");
+    expect(includedOnLeg(startDown).map((item) => item.BonusCode)).toEqual([
+      "MID",
+      "START",
+      "END",
+    ]);
+    const midAhead = moveBonus(start, "MID", "up");
+    expect(includedOnLeg(midAhead).map((item) => item.BonusCode)).toEqual([
+      "MID",
+      "START",
+      "END",
+    ]);
+    const endUp = moveBonus(start, "END", "up");
+    expect(includedOnLeg(endUp).map((item) => item.BonusCode)).toEqual([
+      "START",
+      "END",
+      "MID",
+    ]);
+  });
+
+  it("still reorders when the first bonus shares an ordinal with its neighbor", () => {
+    const tied = snapshot([
+      bonus({ BonusCode: "START", Ordinal: 1, Points: 0 }),
+      bonus({ BonusID: 2, BonusCode: "MID", Ordinal: 1 }),
+      bonus({ BonusID: 3, BonusCode: "END", Ordinal: 999, Points: 0 }),
+    ]);
+    expect(includedOnLeg(tied).map((item) => item.BonusCode)).toEqual([
+      "MID",
+      "START",
+      "END",
+    ]);
+    const firstDown = moveBonus(tied, "MID", "down");
+    expect(includedOnLeg(firstDown).map((item) => item.BonusCode)).toEqual([
+      "START",
+      "MID",
+      "END",
+    ]);
+    const startAhead = moveBonus(tied, "START", "up");
+    expect(includedOnLeg(startAhead).map((item) => item.BonusCode)).toEqual([
+      "START",
+      "MID",
+      "END",
+    ]);
+  });
+
   it("leaves the visited flag set when the bonus is excluded", () => {
     const visitedStart = setVisited(start, "START", true);
     const visitedMid = setVisited(visitedStart, "MID", true);
-    const excluded = setInclude(visitedMid, "MID", false);
+    const excluded = setInclude(visitedMid, "MID", false, beforeStart);
     const bonus = excluded.bonuses.find((item) => item.BonusCode === "MID");
     expect(bonus).toMatchObject({ Include: false, Visited: true });
   });

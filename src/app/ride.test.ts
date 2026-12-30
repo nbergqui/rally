@@ -125,6 +125,21 @@ describe("initial Ride card expansion", () => {
   });
 });
 
+describe("included bonus reordering", () => {
+  it("enables Down on the first bonus and Up on the next bonus", () => {
+    const html = render({
+      bonuses: [bonus("START", 1), bonus("MID", 10), bonus("END", 999)],
+    });
+    expect(html).toContain(">Down</button>");
+    const firstCard = html.split("MID |")[0];
+    expect(firstCard).toMatch(/<button[^>]*>Down<\/button>/);
+    expect(firstCard).not.toMatch(/<button[^>]*disabled=""[^>]*>Down<\/button>/);
+    const midCard = html.split("MID |")[1].split("END |")[0];
+    expect(midCard).toMatch(/<button[^>]*>Up<\/button>/);
+    expect(midCard).not.toMatch(/<button[^>]*disabled=""[^>]*>Up<\/button>/);
+  });
+});
+
 describe("Ride checklist", () => {
   it("renders no global checklist or open visit modal initially", () => {
     const html = render({ stops: [stop("gas", 0)] });

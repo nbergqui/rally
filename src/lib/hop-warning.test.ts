@@ -134,7 +134,9 @@ describe("missing hop warning", () => {
     const memory = new HopMemory();
     const ride = snapshot();
     const settled = await loadAllBut(memory, ride, ["B → C"]);
-    expect(visibleMissingHops(setInclude(ride, "C", false), settled, memory)).toEqual([]);
+    expect(
+      visibleMissingHops(setInclude(ride, "C", false, new Date()), settled, memory),
+    ).toEqual([]);
   });
 
   it("does not report new hops while an edit or GPS refresh is loading", async () => {
@@ -143,7 +145,7 @@ describe("missing hop warning", () => {
       bonuses: [bonus("A", 10), bonus("B", 20), bonus("C", 30, { Include: false })],
     });
     const settled = await loadAllBut(memory, ride, []);
-    const edited = setInclude(ride, "C", true);
+    const edited = setInclude(ride, "C", true, new Date("2026-12-01T00:00:00.000Z"));
     const moved = setPosition(ride, { latitude: 39.95, longitude: -75 });
     expect(visibleMissingHops(edited, settled, memory)).toEqual([]);
     expect(visibleMissingHops(moved, settled, memory)).toEqual([]);
